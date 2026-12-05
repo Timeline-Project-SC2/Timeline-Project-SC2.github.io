@@ -12,7 +12,7 @@
  * остаются карте, поэтому рисование не спорит с панорамой.
  */
 
-import { DEFAULT_GRADIENT, MODES, emptySectorAreasDoc, parseSectorAreas } from './sector-areas-contract.ts';
+import { DEFAULT_GRADIENT, MODES, SECTOR_AREAS_MAP_SIZE, emptySectorAreasDoc, parseSectorAreas } from './sector-areas-contract.ts';
 import type { Area, AreaEvent, AreaPoint, AreaState, Mode, Ring, SectorAreasDoc } from './sector-areas-contract.ts';
 import {
   addAreaFromSectorCell,
@@ -595,6 +595,8 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
   let faction: string | null = null;
   let color = '#ffcc00';
   let notice: string | null = null;
+  /* Жест выходил за карту `0…SECTOR_AREAS_MAP_SIZE`: точки прижаты к краю, о чём надо сказать. */
+  let strayed = false;
   let capturedId: number | null = null;
 
   /* Выбранный в реестре модуль: панель показывает его свойства. */
@@ -1059,6 +1061,11 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     ].join('');
   }
 
+  /** Сообщение редактора: экраны ввода показывают его там же, где идёт работа. */
+  function noticeHtml(): string {
+    return notice === null ? '' : '<p class="admin-editor-hint" role="status" data-editor-notice>' + escapeHtml(notice) + '</p>';
+  }
+
   function drawScreenHtml(): string {
     const modeOptions = MODES.map((mode) => (
       `<option value="${mode}"${mode === session.mode ? ' selected' : ''}>${modeLabel(mode)}</option>`
@@ -1077,6 +1084,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       snapDetailsHtml(),
       '  </div>',
       activeAreaBarHtml(),
+      noticeHtml(),
       '  <p class="admin-editor-hint">ЛКМ — штрих в активную область. ПКМ и колесо — карте. <kbd>F</kbd> — закрасить выбранную, <kbd>Enter</kbd> — завершить вершины, <kbd>Esc</kbd> — прервать или закрыть справку, <kbd>Ctrl</kbd>+<kbd>Z</kbd> — отменить.</p>',
       previewOn
         ? '  <p class="admin-editor-hint">Сравнение с моментом открытия редактора: пунктир — исходный контур, голубой — текущий контур существующей области, зелёный — новая область, красный — удалённая. Цвета заливки и свойства отдельно не сравниваются; данные не меняются.</p>'
@@ -1320,7 +1328,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
   }
 
   function propertiesHtml(): string {
-    return areaEditorHtml();
+    return noticeHtml() + areaEditorHtml();
   }
 
   function relationItemHtml(relation: ModuleRelation, direction: 'in' | 'out'): string {
@@ -1552,7 +1560,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '<input id="areasImportInput" type="file" accept="application/json,.json" data-action="areas-import"',
       ' aria-label="Загрузить выгруженный ранее JSON областей" />',
       '</label>',
-      notice === null ? '' : '<p class="admin-editor-hint">' + escapeHtml(notice) + '</p>',
+      noticeHtml(),
     ].join('');
   }
 
@@ -1860,8 +1868,10 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     toolState = finished.state;
     closeStroke();
     const check = validateDraft(finished.draft);
+    const strayNote = strayed ? ' Часть жеста вышла за карту сектора: такие точки прижаты к её краю.' : '';
+    strayed = false;
     if (!check.ok || finished.draft === null) {
-      notice = check.reason ?? 'Фигура не создана.';
+      notice = (check.reason ?? 'Фигура не создана.') + strayNote;
       refresh();
       return;
     }
@@ -1870,7 +1880,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     const areaId = nextId();
     const strokeId = 'stroke-' + String(session.sequence);
     const stateId = active === null ? ('state-' + areaId) : ('state-' + active.id + '-1');
-    notice = null;
+    notice = strayNote === '' ? null : 'Фигура создана.' + strayNote;
     try {
       // Пустая или новая область сразу получает состояние текущего режима,
       // чтобы завершённый штрих был виден на карте одной командой истории.
@@ -2330,6 +2340,11 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     return [world.x, world.y];
   }
 
+  /** Точка вне карты: `clampPoint` прижмёт её к краю, и фигура может выродиться. */
+  function outsideMap(point: AreaPoint): boolean {
+    return point[0] < 0 || point[1] < 0 || point[0] > SECTOR_AREAS_MAP_SIZE || point[1] > SECTOR_AREAS_MAP_SIZE;
+  }
+
   /** Шаг прореживания в мировых единицах: порог задан в пикселях экрана. */
   function minStepWorld(): number {
     return MIN_STEP_PX / registryContext().scale;
@@ -2348,6 +2363,8 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     // Кликовым инструментам нужен `dblclick`: `preventDefault` на `pointerdown`
     // отменяет совместимые события мыши, и двойной клик дошёл бы мёртвым.
     if (!byVertices) event.preventDefault();
+    if (!drawing) strayed = false;
+    strayed = strayed || outsideMap(point);
     toolState = byVertices ? addVertex(toolState, point) : beginDrag(toolState, point);
     drawing = true;
     // Захват указателя нужен только перетаскиванию: клики ставят вершины по
@@ -2369,6 +2386,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     event.stopPropagation();
     const point = pointAt(event);
     if (point === null) return;
+    if (toolState.phase === 'drag') strayed = strayed || outsideMap(point);
     if (toolState.phase !== 'drag') {
       // Вершины уже поставлены: курсор тянет «резиновую нить» до следующей.
       toolState = moveCursor(toolState, point);

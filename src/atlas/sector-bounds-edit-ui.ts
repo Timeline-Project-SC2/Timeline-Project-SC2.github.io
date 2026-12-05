@@ -20,7 +20,7 @@
  * модулю: hook `isLineMode` в редакторе областей пропускает обе клавиши.
  */
 
-import { escapeHtml } from './config.ts';
+import { escapeHtml, plural } from './config.ts';
 import type { AtlasKernel, MapPoint } from './config.ts';
 import { canStartStroke, canContinueStroke, isTextEntryTarget } from './pointer-rules.ts';
 import {
@@ -400,7 +400,7 @@ export function createSectorBoundsEditUi(options: SectorBoundsEditUiOptions): Se
         + '<button type="button" class="admin-editor-tool" data-action="bounds-create" data-kind="sector">Новая граница</button>'
         + '<button type="button" class="admin-editor-tool" data-action="bounds-create" data-kind="nebula">Новая туманность</button>'
         + '<button type="button" class="admin-editor-tool" data-action="bounds-create" data-kind="halo">Новое гало</button></div>',
-      draftKind ? `<p role="status">Создание: ${draftPoints.length} точек. Отметьте вершины кликами на карте. Гало — открытая линия, остальные контуры замыкаются.</p>
+      draftKind ? `<p role="status">Создание: ${draftPoints.length} ${plural(draftPoints.length, ['точка', 'точки', 'точек'])}. Отметьте вершины кликами на карте. Гало — открытая линия, остальные контуры замыкаются.</p>
         <div class="admin-editor-tools"><button type="button" class="admin-editor-tool" data-action="bounds-finish">Создать объект</button>
         <button type="button" class="admin-editor-tool" data-action="bounds-back">Убрать последнюю точку</button>
         <button type="button" class="admin-editor-tool" data-action="bounds-cancel">Отмена</button></div>` : '',
