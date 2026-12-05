@@ -44,6 +44,8 @@ import { addressOf, formatAddress } from './sector-address.ts';
 import { bindSectorAdminGate, isAdminUiTarget } from './sector-admin-gate.ts';
 import { createSectorAreasEditorUi } from './sector-areas-editor-ui.ts';
 import { createSectorBoundsEditUi } from './sector-bounds-edit-ui.ts';
+import { changedBoundaryIds, withBoundsInAreas } from './sector-areas-bounds.ts';
+import { commitDocChange } from './sector-areas-editor.ts';
 import { createSectorAreasHierarchyUi } from './sector-areas-hierarchy-ui.ts';
 import { createSectorPropertyRequestUi } from './sector-property-request-ui.ts';
 import type { SectorBoundsEditUiApi } from './sector-bounds-edit-ui.ts';
@@ -670,6 +672,28 @@ function bindSectorAreasEditor(): void {
     onDeactivate: () => {
       if (switchingTools) return;
       restoreSnapshot('lines');
+    },
+    // Границы живут в документе областей (решение sector-bounds-in-areas):
+    // правка «Линий» записывается туда одной записью общего журнала, и
+    // «Сохранение» выгружает её вместе с остальными областями.
+    onDocChange: (bounds) => {
+      if (areasEditor === null) return 'редактор областей не готов.';
+      const current = areasEditor.session();
+      let nextDoc;
+      try {
+        nextDoc = withBoundsInAreas(current.doc, bounds);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      if (nextDoc === current.doc) return null;
+      const ids = changedBoundaryIds(current.doc, nextDoc);
+      areasEditor.applySession(commitDocChange(current, nextDoc, {
+        kind: 'bounds',
+        areaId: ids.length === 1 ? (ids[0] ?? null) : null,
+        mode: null,
+        note: 'Границы изменены на экране «Линии»: ' + (ids.length > 0 ? ids.join(', ') : 'порядок объектов'),
+      }));
+      return null;
     },
   });
   // Иерархия областей: якорная правка контуров, группы и сочетания пар.

@@ -603,6 +603,14 @@ export function pointHitsArea(
   y: number,
   openStrokeTolerance: number = 0,
 ): boolean {
+  // Объект границ (сектор, гало, туманность) выбирается только по линии: иначе
+  // контур сектора Копрулу, накрывающий почти всю карту, перехватывал бы любой
+  // клик — и выбор областей под ним, и создание ячейки привязкой «к ячейке».
+  if (area.boundary !== undefined) {
+    const ring = area.rings[0];
+    if (ring === undefined || openStrokeTolerance <= 0) return false;
+    return distanceToStroke({ id: area.id, points: ring, closed: false }, x, y) <= openStrokeTolerance;
+  }
   if (pointInArea(area, x, y)) return true;
   for (const stroke of area.strokes ?? []) {
     if (pointInStroke(stroke, x, y, openStrokeTolerance)) return true;

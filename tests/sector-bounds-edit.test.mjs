@@ -2,7 +2,7 @@
  * журнал и экспорт/импорт. Чистая модель без DOM.
  *
  * Тесты идут по трём наборам данных:
- * - реальный `data/sector-bounds.json` (4 контура: граница, гало, две туманности);
+ * - реальные границы из `data/sector-areas.json` (4 контура: граница, гало, две туманности);
  * - синтетическая **сильно изогнутая** кривая (дуга окружности) — на ней видно,
  *   что якоря делят длину дуги, а не параметр прямой хорды;
  * - синтетические вырожденные участки (короткий, замкнутый, открытый).
@@ -51,8 +51,10 @@ import {
   undoBoundsEdit,
 } from '../src/atlas/sector-bounds-edit.ts';
 import { parseBounds, smoothPolyline } from '../src/atlas/sector-bounds.ts';
+import { boundsFromAreas } from '../src/atlas/sector-areas-bounds.ts';
+import { parseSectorAreas } from '../src/atlas/sector-areas-contract.ts';
 
-const bounds = parseBounds(await readFile(new URL('../data/sector-bounds.json', import.meta.url), 'utf8'));
+const bounds = boundsFromAreas(parseSectorAreas(await readFile(new URL('../data/sector-areas.json', import.meta.url), 'utf8')));
 
 /** Точка посередине сегмента реального контура. */
 function midpointOfEdge(contour, edgeIndex) {
@@ -715,7 +717,7 @@ test('pickBoundsEdge: внутри изменённого участка выб�
 test('serialize/parse: round-trip сохраняет документ границ', () => {
   const json = serializeBoundsEdit(bounds);
   assert.deepEqual(parseBoundsEdit(json), bounds);
-  assert.deepEqual(parseBounds(json), bounds, 'схема совпадает с data/sector-bounds.json');
+  assert.deepEqual(parseBounds(json), bounds, 'схема совпадает с границами из data/sector-areas.json');
 });
 
 test('round-trip после правки: выгруженный JSON читается обратно без потерь', () => {

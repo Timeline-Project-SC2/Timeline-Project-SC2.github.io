@@ -117,7 +117,7 @@ export interface RegistrySystem {
 
 export interface RegistryContext {
   readonly session: EditorSession;
-  /** Границы сектора из `data/sector-bounds.json`; `null` — данные не загружены. */
+  /** Границы сектора (объекты границ `data/sector-areas.json`); `null` — данные не загружены. */
   readonly bounds: SectorBounds | null;
   readonly systems: readonly RegistrySystem[];
   /** Масштаб кадра: переводит ширину кисти из пикселей в мировые единицы. */
@@ -510,7 +510,7 @@ export const SECTOR_MODULES: readonly SectorModule[] = Object.freeze([
     plane: 'spatial',
     status: 'view',
     source: 'src/atlas/sector-bounds.ts',
-    note: 'Исходные контуры из data/sector-bounds.json: сектор, гало, туманности. Карточка читает исходные данные; правка контуров доступна в разделе «Линии» с отдельной историей и выгрузкой JSON.',
+    note: 'Исходные контуры из объектов границ data/sector-areas.json: сектор, гало, туманности. Карточка читает исходные данные; правка контуров доступна в разделе «Линии» с отдельной историей и выгрузкой JSON.',
     rows: (context) => {
       const bounds = context.bounds;
       if (bounds === null) return [row('Границы', 'данные не загружены')];

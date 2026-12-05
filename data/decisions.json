@@ -88,5 +88,14 @@
     "status": "active",
     "supersedes": "property-issue-submission-contract",
     "sha": "cf6459c"
+  },
+  {
+    "id": "sector-bounds-in-areas",
+    "date": "2026-12-05",
+    "scope": "границы сектора и редактор областей",
+    "decision": "Контур сектора Копрулу, гало и туманности хранятся в data/sector-areas.json как области верхнего уровня с полем boundary (вид, стиль линии, soft, blink); геометрия — rings[0], гало — открытая линия; схема остаётся v2. data/sector-bounds.json удалён; SectorBounds для карты, облаков туманностей и обрезки гало строится из областей (sector-areas-bounds.ts). Экран «Линии» сохранён и пишет правки в документ областей одной записью общего журнала; объект границ выбирается кликом только у линии и не принимает новые штрихи.",
+    "status": "active",
+    "supersedes": null,
+    "sha": "c8d1667"
   }
 ]

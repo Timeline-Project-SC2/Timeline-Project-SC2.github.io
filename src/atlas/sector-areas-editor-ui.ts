@@ -106,6 +106,7 @@ import type { SubmitOutcome } from './sector-property-submit.ts';
 import type { PropertyField } from './sector-property-overlay.ts';
 import { canContinueStroke, canStartStroke, isDrawButton as isDrawButtonRule, isTextEntryTarget } from './pointer-rules.ts';
 import type { AtlasKernel } from './config.ts';
+import { boundaryLabel, boundsFromAreas } from './sector-areas-bounds.ts';
 
 export const DRAFT_KEY = 'timeline.sector-areas.draft.v1';
 export const PANEL_KEY = 'timeline.sector-areas.panel.v1';
@@ -639,9 +640,44 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     return session.doc.areas.find((area) => area.id === session.selection) ?? null;
   }
 
+  /* Документ, по которому последний раз собирались границы сектора. */
+  let boundsSourceDoc: SectorAreasDoc | null = null;
+
+  /**
+   * Границы сектора, гало и туманности строятся из объектов границ документа
+   * (решение `sector-bounds-in-areas`). Если их содержимое не изменилось,
+   * прежний объект остаётся на месте: облака туманностей не пересэмплируются
+   * на каждую правку обычной области.
+   */
+  function applyBounds(): void {
+    if (boundsSourceDoc === session.doc) return;
+    boundsSourceDoc = session.doc;
+    let next;
+    try {
+      next = boundsFromAreas(session.doc);
+    } catch (error) {
+      notice = 'Границы сектора на карте не обновлены: ' + (error instanceof Error ? error.message : 'некорректный объект границ') + '.';
+      return;
+    }
+    const current = kernel.state.sectorBounds;
+    if (current !== null && current !== undefined && JSON.stringify(current.bounds) === JSON.stringify(next.bounds)) return;
+    kernel.state.sectorBounds = next;
+  }
+
+  /**
+   * Куда пишется новый штрих: в выбранную область, но не в объект границ —
+   * у него один контур, и лишний штрих на карте границ не виден. Штрих при
+   * выбранном объекте границ создаёт новую область.
+   */
+  function strokeTarget(): Area | null {
+    const active = selected();
+    return active !== null && active.boundary !== undefined ? null : active;
+  }
+
   /** Кладёт документ обратно в состояние карты — рендер читает его оттуда же. */
   function apply(): void {
     kernel.state.sectorAreas = session.doc;
+    applyBounds();
     kernel.renderer.requestRender();
     refresh();
     options.onSessionChange?.();
@@ -981,7 +1017,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
 
   function activeAreaBarHtml(): string {
     const active = selected();
-    const label = active === null
+    const label = active !== null && active.boundary !== undefined
+      ? 'Выбран объект границ <strong>' + escapeHtml(active.name) + '</strong>: его контур правится «Правкой якорями» или на экране «Линии»; новый штрих создаст новую область'
+      : active === null
       ? 'Активная область: <strong>нет</strong> (первый штрих создаст новую)'
       : 'Активная область: <strong>' + escapeHtml(active.name) + '</strong> · штрихов: '
         + String(active.strokes?.length ?? 0);
@@ -1487,6 +1525,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '<button type="button" data-action="create-area">+ Создать новую область</button>',
       '</div>',
       '<label class="admin-editor-field">Область <select data-action="select">' + options + '</select></label>',
+      boundaryLabel(area) === null ? '' : '<p class="admin-editor-hint" data-boundary-kind="' + escapeHtml(area.boundary?.kind ?? '') + '">Объект границ сектора: ' + escapeHtml(boundaryLabel(area) ?? '') + '. Контур правится «Правкой якорями» или на экране «Линии»; изменения сразу видны на карте и сохраняются вместе с областями.</p>',
       parentFieldHtml(area),
       '<label class="admin-editor-field">Название <input type="text" value="' + escapeHtml(area.name) + '" data-field="name"></label>',
       '<div class="admin-editor-row">',
@@ -1876,7 +1915,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       return;
     }
     const draft: ShapeDraft = finished.draft;
-    const active = selected();
+    const active = strokeTarget();
     const areaId = nextId();
     const strokeId = 'stroke-' + String(session.sequence);
     const stateId = active === null ? ('state-' + areaId) : ('state-' + active.id + '-1');
@@ -1884,8 +1923,11 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     try {
       // Пустая или новая область сразу получает состояние текущего режима,
       // чтобы завершённый штрих был виден на карте одной командой истории.
+      // Выбран объект границ — штрих в него не пишется: команда получает
+      // сессию без активной области и создаёт новую.
+      const target = active === null && session.selection !== null ? { ...session, selection: null } : session;
       commit(snapAndRecordStroke(
-        session,
+        target,
         {
           stroke: {
             id: strokeId,

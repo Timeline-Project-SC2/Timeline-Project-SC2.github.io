@@ -120,12 +120,19 @@ function docWith(areas, extras = {}) {
 
 /* --------------------------------------------------------------- контракт */
 
-test('каркас data/sector-areas.json разбирается и проходит валидацию', async () => {
+test('data/sector-areas.json разбирается, проходит валидацию и хранит объекты границ сектора', async () => {
   const raw = await readFile(new URL('../data/sector-areas.json', import.meta.url), 'utf8');
   const doc = parseSectorAreas(raw);
   assert.equal(doc.version, 2);
   assert.equal(doc.mapSize, 10000);
-  assert.deepEqual(doc.areas, []);
+  // Решение sector-bounds-in-areas: контур сектора, гало и туманности — области с `boundary`.
+  assert.deepEqual(doc.areas.map((area) => [area.id, area.boundary?.kind, area.closed]), [
+    ['sector.outline', 'sector', true],
+    ['halo.dashed', 'halo', false],
+    ['nebula.lost-signals', 'nebula', true],
+    ['nebula.fog-echos', 'nebula', true],
+  ]);
+  assert.ok(doc.areas.every((area) => area.parentId === null), 'объекты границ на одном уровне');
   assert.deepEqual(doc.modes, ['political', 'military', 'economy', 'tension']);
   assert.deepEqual(doc.experimentalModes, ['ecology', 'history']);
   const report = validateSectorAreas(doc);

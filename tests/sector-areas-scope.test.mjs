@@ -12,6 +12,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { parseBounds } from '../src/atlas/sector-bounds.ts';
+import { boundsFromAreas } from '../src/atlas/sector-areas-bounds.ts';
+import { parseSectorAreas } from '../src/atlas/sector-areas-contract.ts';
 import { createArea } from '../src/atlas/sector-areas-contract.ts';
 import {
   DEFAULT_BORDER_DISTANCE,
@@ -33,7 +35,7 @@ import {
   scopesFromBounds,
 } from '../src/atlas/sector-areas-scope.ts';
 
-const bounds = parseBounds(await readFile(new URL('../data/sector-bounds.json', import.meta.url), 'utf8'));
+const bounds = boundsFromAreas(parseSectorAreas(await readFile(new URL('../data/sector-areas.json', import.meta.url), 'utf8')));
 const scopes = scopesFromBounds(bounds);
 const sectorScope = scopes.find((scope) => scope.id === 'sector.outline');
 const haloScope = scopes.find((scope) => scope.id === 'halo.dashed');
@@ -50,7 +52,7 @@ test('адаптер превращает границы сектора в scope
   assert.equal(sectorScope.kind, 'sector');
   assert.equal(sectorScope.rings.length, 1);
   assert.equal(scopes.filter((scope) => scope.kind === 'nebula').length, 2);
-  assert.equal(sectorScope.source, 'data/sector-bounds.json');
+  assert.equal(sectorScope.source, 'data/sector-areas.json');
   // Исходная геометрия не копируется в scope как новый владелец.
   assert.deepEqual(sectorScope.rings[0], bounds.bounds.find((item) => item.id === 'sector.outline').points);
 });

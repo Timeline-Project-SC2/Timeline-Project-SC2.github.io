@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parseBounds, polygonAt, pointInPolygon, distanceToRing, smoothPolyline } from '../src/atlas/sector-bounds.ts';
+import { boundsFromAreas } from '../src/atlas/sector-areas-bounds.ts';
+import { parseSectorAreas } from '../src/atlas/sector-areas-contract.ts';
 import { clipHalo } from '../src/atlas/sector-halo-clip.ts';
 
-const bounds = parseBounds(await readFile(new URL('../data/sector-bounds.json', import.meta.url), 'utf8'));
+const bounds = boundsFromAreas(parseSectorAreas(await readFile(new URL('../data/sector-areas.json', import.meta.url), 'utf8')));
 
 test('bounds JSON is valid and closed where required', () => {
   assert.equal(bounds.bounds.length, 4);

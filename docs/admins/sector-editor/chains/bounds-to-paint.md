@@ -4,8 +4,11 @@
 
 ## Шаги
 
-1. **Файл границ** — `data/sector-bounds.json` разбирает
-   [`sector-bounds`](../modules/sector-bounds.md): `parseBounds`, `polygonAt`, `enumerate`.
+1. **Объекты границ** — области с полем `boundary` в `data/sector-areas.json`;
+   `boundsFromAreas` (`src/atlas/sector-areas-bounds.ts`) собирает из них
+   `SectorBounds` через [`sector-bounds`](../modules/sector-bounds.md): `parseBounds`,
+   `polygonAt`, `enumerate`. Правка в редакторе областей или на экране «Линии»
+   пересобирает документ, и шаги 2–6 сразу видят новый контур.
 2. **Области действия** — [scope](../modules/scope.md) строит `scopesFromBounds` и
    классифицирует: ядро, внутренний пояс, пограничье, вне полос.
 3. **Пограничный мир** — [`border-world`](../modules/border-world.md) считает расстояние

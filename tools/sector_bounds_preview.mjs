@@ -9,7 +9,10 @@ const arg = (name) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-const data = JSON.parse(await readFile(new URL('../data/sector-bounds.json', import.meta.url), 'utf8'));
+// Границы сектора живут в документе областей (решение sector-bounds-in-areas).
+const { boundsFromAreas } = await import(new URL('../src/atlas/sector-areas-bounds.ts', import.meta.url));
+const { parseSectorAreas } = await import(new URL('../src/atlas/sector-areas-contract.ts', import.meta.url));
+const data = boundsFromAreas(parseSectorAreas(await readFile(new URL('../data/sector-areas.json', import.meta.url), 'utf8')));
 const mapPath = arg('--map');
 const verify = has('--verify');
 const out = resolve(arg('--out') ?? '/tmp/bounds.svg');

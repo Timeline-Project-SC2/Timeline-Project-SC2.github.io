@@ -76,7 +76,7 @@ export interface SectorSceneInput {
   readonly labels?: boolean;
 }
 
-/** Контур сектора, гало или туманности (`data/sector-bounds.json`, `L0…L9`). */
+/** Контур сектора, гало или туманности (объект границ `data/sector-areas.json`, `L0…L9`). */
 export interface SceneBounds {
   readonly kind: 'bounds';
   readonly id: string;

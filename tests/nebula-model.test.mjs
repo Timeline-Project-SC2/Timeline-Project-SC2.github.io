@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parseBounds } from '../src/atlas/sector-bounds.ts';
+import { boundsFromAreas } from '../src/atlas/sector-areas-bounds.ts';
+import { parseSectorAreas } from '../src/atlas/sector-areas-contract.ts';
 import { createNebula, setNebulaOutline, moveNebulaVertex, insertNebulaVertex, removeNebulaVertex, deformNebula, setNebulaColor, setNebulaPattern, addNebulaStroke, setNebulaBlink, nebulaColorAt, nebulaPatternPoint, nebulaBlinkIntensity } from '../src/atlas/nebula-model.ts';
 
-const bounds = parseBounds(await readFile(new URL('../data/sector-bounds.json', import.meta.url), 'utf8'));
+const bounds = boundsFromAreas(parseSectorAreas(await readFile(new URL('../data/sector-areas.json', import.meta.url), 'utf8')));
 
 test('новая туманность начинается с границы сектора или произвольной области за её пределами', () => {
   const sector = bounds.bounds.find((x) => x.id === 'sector.outline');
