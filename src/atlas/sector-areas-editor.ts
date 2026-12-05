@@ -21,6 +21,7 @@ import type { ClassifyOptions, Scope } from './sector-areas-scope.ts';
 import { reopenContourEdit } from './sector-areas-anchors.ts';
 import { crossingViolation, reviewPairsAfterGeometryChange } from './sector-areas-pairs.ts';
 import { snapStrokeToDisplayedGrid } from './sector-areas-snap.ts';
+import { ringsTouch, signedArea, unionRings } from './sector-areas-union.ts';
 import type { FrameViewport, SceneCamera } from './sector-scene.ts';
 import type {
   Area,
@@ -52,6 +53,13 @@ export interface EditorSession {
   readonly snapMode: SnapMode;
   /** Ширина кисти в экранных пикселях; переводится в мировые по масштабу. */
   readonly brushWidthPx: number;
+  /**
+   * «Формировать границы по новым изменениям»: новый замкнутый штрих сливается
+   * с касающимися его замкнутыми штрихами активной области в один контур без
+   * внутренних линий. Состояние интерфейса, как `snapMode`; по умолчанию
+   * выключено — рисование идёт как прежде, штрих за штрихом.
+   */
+  readonly mergeStrokes?: boolean;
   readonly selection: string | null;
   readonly sequence: number;
   /**
@@ -225,6 +233,10 @@ export function setMode(session: EditorSession, mode: Mode): EditorSession {
 
 export function setSnapMode(session: EditorSession, snapMode: SnapMode): EditorSession {
   return { ...session, snapMode };
+}
+
+export function setMergeStrokes(session: EditorSession, mergeStrokes: boolean): EditorSession {
+  return { ...session, mergeStrokes };
 }
 
 export function setBrushWidth(session: EditorSession, pixels: number): EditorSession {
@@ -487,6 +499,77 @@ export interface AddStrokeInput {
   readonly stroke: AreaStroke;
   /** Если у целевой пустой области ещё нет состояний, прикладывает состояние в той же команде. */
   readonly stateIfEmpty?: AreaState;
+  /** Слить замкнутый штрих с касающимися замкнутыми штрихами области (`mergeStrokes`). */
+  readonly merge?: boolean;
+}
+
+/** Итог слияния штриха с уже нарисованными штрихами области. */
+export interface StrokeMerge {
+  /** Новый список штрихов области. */
+  readonly strokes: readonly AreaStroke[];
+  /** Сколько прежних штрихов вошло в слияние. */
+  readonly absorbed: number;
+  /** Сколько внутренних пустот закрыто: штрих не хранит дырок. */
+  readonly holesFilled: number;
+}
+
+/**
+ * Сливает новый замкнутый штрих с замкнутыми штрихами области, которые с ним
+ * связаны (касаются или перекрываются, в том числе через другие штрихи), в
+ * один внешний контур без внутренних линий. Несвязанные штрихи и открытые
+ * линии не трогаются. Итоговый контур занимает место первого поглощённого
+ * штриха и сохраняет его id; толщина — новая. `null` — сливать не с чем.
+ *
+ * Пустоты внутри объединения закрываются: у штриха нет дырок, а отдельный
+ * штрих-дырка залил бы пустоту. Об этом сообщает `holesFilled`.
+ */
+export function mergeStrokeIntoStrokes(
+  existing: readonly AreaStroke[],
+  added: AreaStroke,
+  idTaken: (id: string) => boolean = () => false,
+): StrokeMerge | null {
+  if (!added.closed) return null;
+  const candidates = existing.filter((stroke) => stroke.closed && stroke.points.length >= 3);
+  const component: AreaStroke[] = [];
+  let frontier: AreaStroke[] = [added];
+  let rest = candidates;
+  while (frontier.length > 0) {
+    const next: AreaStroke[] = [];
+    rest = rest.filter((stroke) => {
+      if (!frontier.some((item) => ringsTouch(item.points, stroke.points))) return true;
+      next.push(stroke);
+      return false;
+    });
+    component.push(...next);
+    frontier = next;
+  }
+  if (component.length === 0) return null;
+
+  const union = unionRings([...component.map((stroke) => stroke.points), added.points]);
+  if (union.outers.length === 0) return null;
+  const outers = [...union.outers].sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)));
+  const absorbedIds = new Set(component.map((stroke) => stroke.id));
+  const first = existing.find((stroke) => absorbedIds.has(stroke.id))!;
+  const width = added.width ?? first.width;
+  const used = new Set<string>();
+  const freshId = (base: string): string => {
+    let id = base;
+    for (let n = 2; used.has(id) || (idTaken(id) && !absorbedIds.has(id)); n += 1) id = base + '-part' + String(n);
+    used.add(id);
+    return id;
+  };
+  const merged = outers.map((ring, index): AreaStroke => {
+    const id = freshId(index === 0 ? first.id : added.id);
+    return width === undefined
+      ? { id, points: ring.map((point): AreaPoint => [point[0], point[1]]), closed: true }
+      : { id, points: ring.map((point): AreaPoint => [point[0], point[1]]), closed: true, width };
+  });
+  const strokes: AreaStroke[] = [];
+  for (const stroke of existing) {
+    if (stroke.id === first.id) strokes.push(...merged);
+    else if (!absorbedIds.has(stroke.id)) strokes.push(stroke);
+  }
+  return { strokes, absorbed: component.length, holesFilled: union.holes.length };
 }
 
 /**
@@ -503,10 +586,13 @@ export function addStrokeToArea(session: EditorSession, input: AddStrokeInput): 
     throw new RangeError(`Область ${input.areaId} не найдена`);
   }
 
+  const merge = input.merge === true && normalized.closed && target.closed !== false
+    ? mergeStrokeIntoStrokes(target.strokes ?? [], normalized, (id) => strokeIdExists(session.doc, id))
+    : null;
   const nextAreas = session.doc.areas.map((area): Area => {
     if (area.id !== input.areaId) return area;
     const prevStrokes = area.strokes ?? [];
-    const nextStrokes = [...prevStrokes, normalized];
+    const nextStrokes = merge === null ? [...prevStrokes, normalized] : [...merge.strokes];
     const nextAddress = area.address ?? addressForRing(normalized.points, normalized.closed);
     const nextStates = area.states.length === 0 && input.stateIfEmpty !== undefined
       ? [input.stateIfEmpty]
@@ -516,12 +602,18 @@ export function addStrokeToArea(session: EditorSession, input: AddStrokeInput): 
     const nextLocation = area.scopeId === null && area.rings.length === 0
       ? (hasClosedGeometry ? null : 'unknown')
       : area.location;
+    // Слияние перенумеровывает замкнутые штрихи: якоря штрихов (их
+    // `ringIndex` идёт после колец) устаревают и снимаются, якоря колец живут.
+    const anchors = merge === null || area.contourAnchors === undefined
+      ? {}
+      : { contourAnchors: area.contourAnchors.filter((entry) => entry.ringIndex < area.rings.length) };
     return {
       ...area,
       address: nextAddress,
       strokes: nextStrokes,
       states: nextStates,
       location: nextLocation,
+      ...anchors,
     };
   });
   const nextTarget = nextAreas.find((area) => area.id === input.areaId);
@@ -540,7 +632,10 @@ export function addStrokeToArea(session: EditorSession, input: AddStrokeInput): 
       kind: 'stroke',
       areaId: input.areaId,
       mode: session.mode,
-      note: `Добавлен штрих ${normalized.id} в область «${target.name}»`,
+      note: merge === null
+        ? `Добавлен штрих ${normalized.id} в область «${target.name}»`
+        : `Штрих ${normalized.id} слит с ${merge.absorbed} штрих(ами) области «${target.name}» в один контур: внутренние границы убраны`
+          + (merge.holesFilled > 0 ? `, внутренние пустоты закрыты (${merge.holesFilled})` : ''),
     },
     input.areaId,
   );
@@ -567,6 +662,7 @@ export function recordCompletedStroke(
     return addStrokeToArea(session, {
       areaId: active.id,
       stroke: input.stroke,
+      merge: session.mergeStrokes === true,
       ...(input.state === undefined ? {} : { stateIfEmpty: input.state }),
     });
   }

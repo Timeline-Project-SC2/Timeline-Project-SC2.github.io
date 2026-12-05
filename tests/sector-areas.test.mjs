@@ -133,7 +133,7 @@ test('data/sector-areas.json разбирается, проходит валид
     ['nebula.fog-echos', 'nebula', true],
   ]);
   assert.ok(doc.areas.every((area) => area.parentId === null), 'объекты границ на одном уровне');
-  assert.deepEqual(doc.modes, ['political', 'military', 'economy', 'tension']);
+  assert.deepEqual(doc.modes, ['political', 'military', 'economy', 'tension', 'neutral']);
   assert.deepEqual(doc.experimentalModes, ['ecology', 'history']);
   const report = validateSectorAreas(doc);
   assert.deepEqual(report.errors, []);

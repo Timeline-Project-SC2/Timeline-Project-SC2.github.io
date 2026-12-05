@@ -5,7 +5,8 @@
     "political",
     "military",
     "economy",
-    "tension"
+    "tension",
+    "neutral"
   ],
   "experimentalModes": [
     "ecology",

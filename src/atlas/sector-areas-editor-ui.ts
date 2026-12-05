@@ -34,6 +34,7 @@ import {
   setMode,
   setParent,
   setSnapMode,
+  setMergeStrokes,
   setState,
   snapAndRecordStroke,
   thickenStroke,
@@ -1121,6 +1122,11 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '    <label class="admin-editor-field">Кисть, px <input type="number" min="1" max="40" step="1" value="' + session.brushWidthPx + '" data-action="width"></label>',
       snapDetailsHtml(),
       '  </div>',
+      '  <label class="admin-editor-field admin-editor-field-inline" data-merge-toggle title="Новый замкнутый штрих сливается с касающимися его штрихами активной области в один контур без внутренних линий">'
+        + '<input type="checkbox" data-action="merge-strokes"' + (session.mergeStrokes === true ? ' checked' : '') + '> Формировать границы по новым изменениям</label>',
+      session.mergeStrokes === true
+        ? '  <p class="admin-editor-hint" data-merge-hint>Слияние включено: замкнутая фигура, наложенная на фигуры активной области или касающаяся их, станет с ними одним контуром — внутренние линии и пустоты убираются. Открытые линии и несвязанные фигуры не меняются. Выключите, чтобы рисовать штрих за штрихом.</p>'
+        : '',
       activeAreaBarHtml(),
       noticeHtml(),
       '  <p class="admin-editor-hint">ЛКМ — штрих в активную область. ПКМ и колесо — карте. <kbd>F</kbd> — закрасить выбранную, <kbd>Enter</kbd> — завершить вершины, <kbd>Esc</kbd> — прервать или закрыть справку, <kbd>Ctrl</kbd>+<kbd>Z</kbd> — отменить.</p>',
@@ -1464,6 +1470,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
    * владельца новая область начинает нейтральной, пока не выбрана фракция.
    */
   function factionHtml(): string {
+    if (session.mode === 'neutral') {
+      return '<p class="admin-editor-hint" data-neutral-layer>Нейтральный слой: фракция не применяется, фигуры получают нейтральный цвет.</p>';
+    }
     const names = factionNames();
     if (names.length === 0) {
       return '<p class="admin-editor-hint">Палитра фракций недоступна: новая область получит нейтральный цвет.</p>';
@@ -1926,7 +1935,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       // Выбран объект границ — штрих в него не пишется: команда получает
       // сессию без активной области и создаёт новую.
       const target = active === null && session.selection !== null ? { ...session, selection: null } : session;
-      commit(snapAndRecordStroke(
+      const next = snapAndRecordStroke(
         target,
         {
           stroke: {
@@ -1943,7 +1952,13 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
         },
         currentViewport(),
         currentCamera(),
-      ));
+      );
+      // Слияние контуров видно сразу: сообщение повторяет запись журнала.
+      const last = next.doc.events[next.doc.events.length - 1];
+      if (next.doc.events.length > session.doc.events.length && last !== undefined && last.kind === 'stroke' && (last.note ?? '').includes(' слит ')) {
+        notice = (last.note ?? '') + '.' + strayNote;
+      }
+      commit(next);
     } catch (error) {
       notice = 'Фигура не создана: ' + (error instanceof Error ? error.message : 'неизвестная ошибка') + '.';
       refresh();
@@ -1998,7 +2013,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     }
     const palette = factionPalette();
     // Нейтральная по умолчанию: фракция не выбрана или её нет в палитре данных.
-    const chosen = faction !== null && (palette?.has(faction) ?? false) ? faction : null;
+    // Нейтральный слой фракцию не применяет вовсе.
+    const neutralLayer = session.mode === 'neutral';
+    const chosen = !neutralLayer && faction !== null && (palette?.has(faction) ?? false) ? faction : null;
     // Состояние того же режима заменяется, а не копится: иначе в одном режиме
     // оказалось бы несколько состояний и проверка документа это отмечала бы.
     const existing = area.states.find((item) => item.mode === session.mode);
@@ -2007,7 +2024,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     const state: AreaState = chosen === null
       ? base
       : { ...base, factionMode: 'single', factionIds: [chosen] };
-    notice = chosen === null
+    notice = neutralLayer
+      ? 'Нейтральный слой: фигура залита нейтральным состоянием, фракция не применяется.'
+      : chosen === null
       ? 'Фигура залита нейтральным состоянием.'
       : 'Фигура залита фракцией «' + chosen + '».';
     commit(fillShapeAsState(session, { areaId: area.id, state }));
@@ -2241,6 +2260,13 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       // «не открывается» и модули со связями не показываются.
       case 'expand': setScreen('dependencies'); break;
       case 'toggle-enable': setEnabled(input.checked); break;
+      // Переключатель слияния — состояние интерфейса, как привязка: в журнал не пишется.
+      case 'merge-strokes':
+        notice = input.checked
+          ? 'Слияние контуров включено: новые замкнутые фигуры сливаются с касающимися фигурами активной области.'
+          : 'Слияние контуров выключено: фигуры добавляются штрих за штрихом.';
+        commit(setMergeStrokes(session, input.checked));
+        break;
       case 'mode':
       case 'snap':
       case 'width':
@@ -2607,6 +2633,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
           mode: session.mode,
           snapMode: session.snapMode,
           brushWidthPx: session.brushWidthPx,
+          mergeStrokes: session.mergeStrokes === true,
           past: [...session.past, session.doc],
           pastSelections: [...(session.pastSelections ?? session.past.map(() => null)), session.selection],
           future: [],

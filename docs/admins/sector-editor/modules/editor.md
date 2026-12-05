@@ -17,6 +17,12 @@
 - правку: `moveVertex`, `insertVertex`, `removeVertex`, `renameArea`, `setParent`,
   `removeArea`, `setState`, `setGradient`, `setLod`, `setVisibility`, `assignScope`,
   `setDetail`, `addForceFill`;
+- слияние контуров: `setMergeStrokes` и `mergeStrokeIntoStrokes` — при включённом
+  `EditorSession.mergeStrokes` новый замкнутый штрих сливается со связанными с ним
+  замкнутыми штрихами активной области в один контур (`addStrokeToArea({ merge })`);
+  геометрия объединения — `src/atlas/sector-areas-union.ts` (`unionRings`, планарное
+  разбиение без внешних библиотек, устойчиво к общим рёбрам и вершинам). Якоря штрихов
+  после слияния снимаются, пустоты внутри объединения закрываются;
 - `nextSequence` — следующий свободный номер области (без коллизий после загрузки черновика);
 - `exportDoc` / `importDoc` — **сериализация и разбор файла**, не отправка на сервер.
 

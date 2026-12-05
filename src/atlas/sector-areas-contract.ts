@@ -23,11 +23,15 @@ export const MAX_LEVEL = 12;
 
 /* ------------------------------------------------------------------- режимы */
 
-export type Mode = 'political' | 'military' | 'economy' | 'tension';
+/**
+ * Слои (режимы) карты. `neutral` — нейтральный слой: геометрия без фракционной
+ * окраски; цвет всегда нейтральный, фракция в нём не применяется.
+ */
+export type Mode = 'political' | 'military' | 'economy' | 'tension' | 'neutral';
 export type ExperimentalMode = 'ecology' | 'history';
 export type AnyMode = Mode | ExperimentalMode;
 
-export const MODES: readonly Mode[] = Object.freeze(['political', 'military', 'economy', 'tension']);
+export const MODES: readonly Mode[] = Object.freeze(['political', 'military', 'economy', 'tension', 'neutral']);
 export const EXPERIMENTAL_MODES: readonly ExperimentalMode[] = Object.freeze(['ecology', 'history']);
 export const ALL_MODES: readonly AnyMode[] = Object.freeze([...MODES, ...EXPERIMENTAL_MODES]);
 
@@ -961,6 +965,9 @@ export function validateSectorAreas(doc: SectorAreasDoc, context?: ValidationCon
       }
       if (state.factionMode === 'pair' && state.factionIds.length === 2 && state.factionIds[0] === state.factionIds[1]) {
         errors.push(`Область ${area.id}: состояние ${state.id} — фракции пары должны различаться.`);
+      }
+      if (state.mode === 'neutral' && state.factionMode !== 'neutral') {
+        warnings.push(`Область ${area.id}: состояние ${state.id} — в нейтральном слое фракция не отображается.`);
       }
       if (state.factionMode === 'neutral' && state.factionIds.length !== 0) {
         errors.push(`Область ${area.id}: состояние ${state.id} — нейтральное состояние не ссылается на фракции.`);

@@ -152,7 +152,7 @@ export function strokeSafeColor(rgb: Rgb, maxLightness = 0.72): Rgb {
 
 /* ------------------------------------------------------------------- режимы */
 
-export type StateAnimation = 'glow' | 'bursts' | 'pulses' | 'jitter';
+export type StateAnimation = 'glow' | 'bursts' | 'pulses' | 'jitter' | 'none';
 
 export interface ModeStyle {
   /** Акцент режима; `null` — режим не подмешивает отдельный цвет. */
@@ -171,6 +171,8 @@ export const MODE_STYLES: Readonly<Record<Mode, ModeStyle>> = Object.freeze({
   military: Object.freeze({ accent: Object.freeze([255, 157, 46]) as Rgb, accentWeight: 0.45, glow: 0.5, dash: Object.freeze([]), width: 1.25, alpha: 1, animation: 'bursts' }),
   economy: Object.freeze({ accent: null, accentWeight: 0, glow: 0.15, dash: Object.freeze([10, 8]), width: 0.9, alpha: 0.9, animation: 'pulses' }),
   tension: Object.freeze({ accent: Object.freeze([255, 74, 58]) as Rgb, accentWeight: 0.5, glow: 0.6, dash: Object.freeze([4, 3, 10, 3]), width: 1.15, alpha: 1, animation: 'jitter' }),
+  // Нейтральный слой: спокойная сплошная линия без акцента и анимации.
+  neutral: Object.freeze({ accent: null, accentWeight: 0, glow: 0.1, dash: Object.freeze([]), width: 1, alpha: 0.9, animation: 'none' }),
 });
 
 export function modeStyle(mode: Mode): ModeStyle {
@@ -232,10 +234,11 @@ export function stateStyle(state: AreaState, options: StateStyleOptions = {}): S
 
   const first = state.factionIds[0] ?? null;
   const second = state.factionIds[1] ?? null;
-  const base = state.factionMode === 'neutral' || palette === undefined
+  // В нейтральном слое фракция не окрашивает состояние, даже если записана.
+  const base = state.factionMode === 'neutral' || state.mode === 'neutral' || palette === undefined
     ? NEUTRAL_RGB
     : palette.colorOf(first);
-  const partner = state.factionMode === 'pair' && palette !== undefined && second !== null
+  const partner = state.factionMode === 'pair' && state.mode !== 'neutral' && palette !== undefined && second !== null
     ? palette.colorOf(second)
     : null;
 

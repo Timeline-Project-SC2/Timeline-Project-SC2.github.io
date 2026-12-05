@@ -88,6 +88,7 @@ export const MODE_TITLES: Readonly<Record<Mode, string>> = Object.freeze({
   military: 'военный',
   economy: 'экономический',
   tension: 'напряжённость',
+  neutral: 'нейтральный',
 });
 
 export function modeLabel(mode: Mode): string {
