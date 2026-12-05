@@ -110,6 +110,13 @@ export interface AreaStroke {
    * берётся из состояния области.
    */
   readonly width?: number;
+  /**
+   * Штрих нарисован с включённым «Формировать границы по новым изменениям».
+   * Сливаются между собой только такие штрихи: фигуры, нарисованные без
+   * переключателя, свои внутренние границы сохраняют. Необязательное поле:
+   * в старых документах его нет — штрих считается обычным.
+   */
+  readonly merge?: boolean;
 }
 
 /* ------------------------------------------------------------------ градиент */
@@ -495,7 +502,14 @@ function parseStroke(value: unknown, message: string): AreaStroke {
   const width = raw.width === undefined || raw.width === null
     ? undefined
     : (typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width > 0 ? raw.width : undefined);
-  return width === undefined ? { id, points, closed } : { id, points, closed, width };
+  const merge = raw.merge === true;
+  return {
+    id,
+    points,
+    closed,
+    ...(width === undefined ? {} : { width }),
+    ...(merge ? { merge: true } : {}),
+  };
 }
 
 function parseStrokes(value: unknown, message: string): readonly AreaStroke[] {
@@ -1179,6 +1193,7 @@ export function createArea(input: {
         // Толщина — часть штриха: без неё она терялась бы при создании области,
         // и поле «Кисть, px» снова не доходило бы до сохранённой фигуры.
         ...(stroke.width === undefined ? {} : { width: stroke.width }),
+        ...(stroke.merge === true ? { merge: true } : {}),
       })),
     states: [],
     scopeId: null,

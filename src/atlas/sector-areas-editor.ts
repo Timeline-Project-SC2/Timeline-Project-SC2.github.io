@@ -480,9 +480,13 @@ function normalizeStrokeForArea(stroke: AreaStroke): AreaStroke {
   const width = typeof stroke.width === 'number' && Number.isFinite(stroke.width) && stroke.width > 0
     ? stroke.width
     : undefined;
-  return width === undefined
-    ? { id: stroke.id, points, closed: stroke.closed }
-    : { id: stroke.id, points, closed: stroke.closed, width };
+  return {
+    id: stroke.id,
+    points,
+    closed: stroke.closed,
+    ...(width === undefined ? {} : { width }),
+    ...(stroke.merge === true ? { merge: true } : {}),
+  };
 }
 
 function strokeIdExists(doc: SectorAreasDoc, strokeId: string): boolean {
@@ -516,8 +520,11 @@ export interface StrokeMerge {
 /**
  * Сливает новый замкнутый штрих с замкнутыми штрихами области, которые с ним
  * связаны (касаются или перекрываются, в том числе через другие штрихи), в
- * один внешний контур без внутренних линий. Несвязанные штрихи и открытые
- * линии не трогаются. Итоговый контур занимает место первого поглощённого
+ * один внешний контур без внутренних линий. Участвуют только штрихи,
+ * нарисованные в режиме слияния (`merge: true`): фигуры, нарисованные без
+ * переключателя, не меняются и цепочку касаний не передают — иначе одна новая
+ * фигура стирала бы внутренние границы всего, что нарисовано раньше.
+ * Несвязанные штрихи и открытые линии не трогаются. Итоговый контур занимает место первого поглощённого
  * штриха и сохраняет его id; толщина — новая. `null` — сливать не с чем.
  *
  * Пустоты внутри объединения закрываются: у штриха нет дырок, а отдельный
@@ -529,7 +536,7 @@ export function mergeStrokeIntoStrokes(
   idTaken: (id: string) => boolean = () => false,
 ): StrokeMerge | null {
   if (!added.closed) return null;
-  const candidates = existing.filter((stroke) => stroke.closed && stroke.points.length >= 3);
+  const candidates = existing.filter((stroke) => stroke.closed && stroke.merge === true && stroke.points.length >= 3);
   const component: AreaStroke[] = [];
   let frontier: AreaStroke[] = [added];
   let rest = candidates;
@@ -560,9 +567,8 @@ export function mergeStrokeIntoStrokes(
   };
   const merged = outers.map((ring, index): AreaStroke => {
     const id = freshId(index === 0 ? first.id : added.id);
-    return width === undefined
-      ? { id, points: ring.map((point): AreaPoint => [point[0], point[1]]), closed: true }
-      : { id, points: ring.map((point): AreaPoint => [point[0], point[1]]), closed: true, width };
+    const points = ring.map((point): AreaPoint => [point[0], point[1]]);
+    return width === undefined ? { id, points, closed: true, merge: true } : { id, points, closed: true, width, merge: true };
   });
   const strokes: AreaStroke[] = [];
   for (const stroke of existing) {
@@ -577,7 +583,10 @@ export function mergeStrokeIntoStrokes(
  * не переиспользуя и не изменяя `area.rings` и отверстия.
  */
 export function addStrokeToArea(session: EditorSession, input: AddStrokeInput): EditorSession {
-  const normalized = normalizeStrokeForArea(input.stroke);
+  // Замкнутый штрих режима слияния помечается: с ним сольются следующие
+  // штрихи этого режима, а обычные — нет.
+  const plain = normalizeStrokeForArea(input.stroke);
+  const normalized: AreaStroke = input.merge === true && plain.closed ? { ...plain, merge: true } : plain;
   if (strokeIdExists(session.doc, normalized.id)) {
     throw new RangeError(`Штрих ${normalized.id} уже существует в документе`);
   }
@@ -667,7 +676,8 @@ export function recordCompletedStroke(
     });
   }
 
-  const normalized = normalizeStrokeForArea(input.stroke);
+  const plain = normalizeStrokeForArea(input.stroke);
+  const normalized: AreaStroke = session.mergeStrokes === true && plain.closed ? { ...plain, merge: true } : plain;
   if (strokeIdExists(session.doc, normalized.id)) {
     throw new RangeError(`Штрих ${normalized.id} уже существует в документе`);
   }

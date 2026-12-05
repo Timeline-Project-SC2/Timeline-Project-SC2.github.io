@@ -81,9 +81,10 @@ test('объединение: вырожденные кольца пропуск
 
 /* ---------------------------------------------------------------- команда */
 
-function sessionWithArea(strokes) {
+/** Область со штрихами; `merge` — рисовать их с включённым переключателем. */
+function sessionWithArea(strokes, merge = false) {
   const doc = emptySectorAreasDoc();
-  let session = createEditorSession(doc);
+  let session = setMergeStrokes(createEditorSession(doc), merge);
   session = recordCompletedStroke(session, {
     stroke: strokes[0],
     areaIdIfNew: 'area-1',
@@ -91,19 +92,21 @@ function sessionWithArea(strokes) {
     state: createDefaultState('state-area-1', 'political'),
   });
   for (const stroke of strokes.slice(1)) session = recordCompletedStroke(session, { stroke });
-  return session;
+  return setMergeStrokes(session, false);
 }
 
 const S = (id, ring, extra = {}) => ({ id, points: ring, closed: true, width: 8, ...extra });
 
 test('слияние выключено по умолчанию: рисование идёт штрих за штрихом, как прежде', () => {
   const session = sessionWithArea([S('stroke-1', sq(1000, 1300, 1400, 1700)), S('stroke-2', sq(1300, 1000, 1700, 1400))]);
-  assert.equal(session.mergeStrokes, undefined);
+  assert.equal(createEditorSession(emptySectorAreasDoc()).mergeStrokes, undefined);
+  assert.equal(session.doc.areas[0].strokes.some((s) => s.merge === true), false, 'обычные штрихи не помечены');
   assert.deepEqual(session.doc.areas[0].strokes.map((s) => s.id), ['stroke-1', 'stroke-2']);
 });
 
 test('слияние включено: наложенная фигура и прежняя становятся одним контуром одной командой', () => {
-  let session = sessionWithArea([S('stroke-1', sq(1000, 1300, 1400, 1700))]);
+  let session = sessionWithArea([S('stroke-1', sq(1000, 1300, 1400, 1700))], true);
+  assert.equal(session.doc.areas[0].strokes[0].merge, true, 'первая фигура режима слияния помечена');
   session = setMergeStrokes(session, true);
   const before = session.past.length;
   session = recordCompletedStroke(session, { stroke: S('stroke-5', sq(1300, 1000, 1700, 1400), { width: 12 }) });
@@ -112,6 +115,7 @@ test('слияние включено: наложенная фигура и пр
   assert.equal(strokes[0].id, 'stroke-1', 'контур сохраняет id первого штриха');
   assert.equal(strokes[0].width, 12, 'толщина — нового штриха');
   assert.equal(strokes[0].points.length, 8);
+  assert.equal(strokes[0].merge, true);
   assert.equal(area(strokes[0].points), 160000 + 160000 - 10000);
   assert.equal(session.past.length, before + 1, 'одна запись истории');
   const last = session.doc.events.at(-1);
@@ -131,7 +135,7 @@ test('слияние: несвязанные фигуры и открытые л
     S('stroke-2', sq(1400, 1000, 1600, 1200)),
     line,
     S('stroke-4', sq(5000, 5000, 5100, 5100)),
-  ]);
+  ], true);
   session = setMergeStrokes(session, true);
   session = recordCompletedStroke(session, { stroke: S('stroke-9', sq(1150, 1050, 1450, 1150)) });
   const strokes = session.doc.areas[0].strokes;
@@ -142,7 +146,7 @@ test('слияние: несвязанные фигуры и открытые л
 });
 
 test('слияние: фигура вдали от прежних добавляется обычным штрихом; пустота закрывается и это видно в журнале', () => {
-  let session = setMergeStrokes(sessionWithArea([S('stroke-1', sq(0, 0, 100, 100))]), true);
+  let session = setMergeStrokes(sessionWithArea([S('stroke-1', sq(0, 0, 100, 100))], true), true);
   session = recordCompletedStroke(session, { stroke: S('stroke-2', sq(500, 500, 600, 600)) });
   assert.deepEqual(session.doc.areas[0].strokes.map((s) => s.id), ['stroke-1', 'stroke-2']);
   assert.match(session.doc.events.at(-1).note, /^Добавлен штрих stroke-2/u);
@@ -151,7 +155,7 @@ test('слияние: фигура вдали от прежних добавля
     S('stroke-1', sq(0, 0, 300, 100)),
     S('stroke-2', sq(0, 200, 300, 300)),
     S('stroke-3', sq(0, 0, 100, 300)),
-  ]), true);
+  ], true), true);
   frame = recordCompletedStroke(frame, { stroke: S('stroke-4', sq(200, 0, 300, 300)) });
   const strokes = frame.doc.areas[0].strokes;
   assert.equal(strokes.length, 1);
@@ -159,8 +163,41 @@ test('слияние: фигура вдали от прежних добавля
   assert.match(frame.doc.events.at(-1).note, /внутренние пустоты закрыты \(1\)/u);
 });
 
+test('нарисованное без переключателя не меняется: новая фигура режима слияния не стирает прежние внутренние границы', () => {
+  // Сценарий владельца: несколько наложенных фигур нарисованы без галки,
+  // затем галка включена и внутри нарисована ещё одна.
+  const old = [
+    S('stroke-1', sq(0, 0, 600, 500)),
+    S('stroke-2', sq(100, 100, 700, 400)),
+    S('stroke-3', sq(300, -100, 900, 300)),
+  ];
+  let session = setMergeStrokes(sessionWithArea(old), true);
+  session = recordCompletedStroke(session, { stroke: S('stroke-4', sq(200, 200, 500, 450)) });
+  const strokes = session.doc.areas[0].strokes;
+  assert.deepEqual(strokes.map((s) => s.id), ['stroke-1', 'stroke-2', 'stroke-3', 'stroke-4']);
+  for (const [index, stroke] of old.entries()) assert.deepEqual(strokes[index].points, stroke.points, `${stroke.id} без изменений`);
+  assert.equal(strokes[3].merge, true);
+  assert.match(session.doc.events.at(-1).note, /^Добавлен штрих stroke-4/u);
+
+  // Следующая фигура режима слияния сливается только с фигурой этого режима.
+  session = recordCompletedStroke(session, { stroke: S('stroke-5', sq(450, 300, 650, 480)) });
+  const after = session.doc.areas[0].strokes;
+  assert.deepEqual(after.map((s) => s.id), ['stroke-1', 'stroke-2', 'stroke-3', 'stroke-4']);
+  for (const [index, stroke] of old.entries()) assert.deepEqual(after[index].points, stroke.points, `${stroke.id} снова без изменений`);
+  assert.equal(area(after[3].points), 300 * 250 + 200 * 180 - 50 * 150, 'слиты только две фигуры режима слияния');
+  assert.match(session.doc.events.at(-1).note, /слит с 1 штрих/u);
+});
+
+test('признак режима слияния сохраняется в файле и читается обратно', () => {
+  const session = sessionWithArea([S('stroke-1', sq(0, 0, 100, 100))], true);
+  const reread = parseSectorAreas(JSON.parse(JSON.stringify(session.doc)));
+  assert.equal(reread.areas[0].strokes[0].merge, true);
+  const legacy = parseSectorAreas(JSON.parse(JSON.stringify(sessionWithArea([S('stroke-1', sq(0, 0, 100, 100))]).doc)));
+  assert.equal('merge' in legacy.areas[0].strokes[0], false);
+});
+
 test('слияние снимает устаревшие якоря штрихов, а явный флаг команды работает без сессии', () => {
-  let session = sessionWithArea([S('stroke-1', sq(0, 0, 100, 100))]);
+  let session = sessionWithArea([S('stroke-1', sq(0, 0, 100, 100), { merge: true })]);
   const anchored = {
     ...session.doc,
     areas: session.doc.areas.map((a) => ({ ...a, contourAnchors: [{ ringIndex: 0, anchors: [{ s: 0, point: [0, 0] }, { s: 0.5, point: [100, 100] }] }] })),
@@ -172,6 +209,7 @@ test('слияние снимает устаревшие якоря штрихо
   assert.equal(plain.doc.areas[0].strokes.length, 2);
   assert.equal(plain.doc.areas[0].contourAnchors.length, 1);
   assert.equal(mergeStrokeIntoStrokes([], S('stroke-2', sq(0, 0, 1, 1))), null);
+  assert.equal(mergeStrokeIntoStrokes([S('stroke-1', sq(0, 0, 10, 10))], S('stroke-2', sq(5, 5, 15, 15))), null, 'обычный штрих не сливается');
   assert.equal(mergeStrokeIntoStrokes([S('stroke-1', sq(0, 0, 10, 10))], { id: 'l', points: [[0, 0], [5, 5]], closed: false }), null);
 });
 

@@ -1122,10 +1122,10 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '    <label class="admin-editor-field">Кисть, px <input type="number" min="1" max="40" step="1" value="' + session.brushWidthPx + '" data-action="width"></label>',
       snapDetailsHtml(),
       '  </div>',
-      '  <label class="admin-editor-field admin-editor-field-inline" data-merge-toggle title="Новый замкнутый штрих сливается с касающимися его штрихами активной области в один контур без внутренних линий">'
+      '  <label class="admin-editor-field admin-editor-field-inline" data-merge-toggle title="Новые замкнутые фигуры сливаются между собой в один контур без внутренних линий; нарисованное без переключателя не меняется">'
         + '<input type="checkbox" data-action="merge-strokes"' + (session.mergeStrokes === true ? ' checked' : '') + '> Формировать границы по новым изменениям</label>',
       session.mergeStrokes === true
-        ? '  <p class="admin-editor-hint" data-merge-hint>Слияние включено: замкнутая фигура, наложенная на фигуры активной области или касающаяся их, станет с ними одним контуром — внутренние линии и пустоты убираются. Открытые линии и несвязанные фигуры не меняются. Выключите, чтобы рисовать штрих за штрихом.</p>'
+        ? '  <p class="admin-editor-hint" data-merge-hint>Слияние включено: новые замкнутые фигуры сливаются в один контур с фигурами активной области, нарисованными так же — с включённым переключателем; внутренние линии и пустоты между ними убираются. Фигуры, нарисованные без переключателя, и открытые линии не меняются. Выключите, чтобы рисовать штрих за штрихом.</p>'
         : '',
       activeAreaBarHtml(),
       noticeHtml(),
@@ -2263,7 +2263,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       // Переключатель слияния — состояние интерфейса, как привязка: в журнал не пишется.
       case 'merge-strokes':
         notice = input.checked
-          ? 'Слияние контуров включено: новые замкнутые фигуры сливаются с касающимися фигурами активной области.'
+          ? 'Слияние контуров включено: новые замкнутые фигуры сливаются между собой; нарисованное раньше без переключателя не меняется.'
           : 'Слияние контуров выключено: фигуры добавляются штрих за штрихом.';
         commit(setMergeStrokes(session, input.checked));
         break;
