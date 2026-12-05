@@ -1249,23 +1249,29 @@ html.admin-editor-authorized body .toast.admin-access-notice { color: #d5f1ec; b
   }
 }
 
-/* Граф целиком помещается в док: SVG масштабируется в оставшуюся высоту,
-   а не раздувает страницу; min-height и прокрутка колеса здесь не нужны. */
+/* Граф растягивается на оставшуюся высоту дока, но не мельче
+   `--graph-min-height`: ниже подписи узлов (11 единиц SVG при высоте схемы
+   632) становятся нечитаемыми. Где высоты дока не хватает, док прокручивается
+   целиком: окно прокрутки — весь док, а не узкая полоса под фильтрами. */
 #adminEditorPanel[data-active-screen="dependencies"] .admin-editor-stage {
+  --graph-min-height: 560px;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto;
-  overflow: hidden;
+  grid-template-rows: 1fr auto auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 #adminEditorPanel[data-active-screen="dependencies"] .admin-editor-graph-pane {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
-  min-height: 0;
-  overflow: hidden;
+  grid-template-rows: auto auto auto minmax(var(--graph-min-height), 1fr);
 }
 #adminEditorPanel[data-active-screen="dependencies"] .admin-editor-graph-svg {
   width: 100%;
   height: 100%;
-  min-height: 0;
+  min-height: var(--graph-min-height);
+  /* Без этого SVG отдаёт сетке пропорциональную высоту по viewBox (~750px)
+     и док прокручивается даже там, где минимальной высоты хватает. */
+  contain: size;
 }
 
 /* Шторки наследуют ребро своей кнопки: левые меню — левое, модульное — правое. */

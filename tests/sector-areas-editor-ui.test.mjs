@@ -1379,12 +1379,13 @@ test('«Мои заявки» стоят в runtime-тулбаре сразу п
   api.destroy();
 });
 
-test('панели из меню открываются слева рядом с Toolbox, граф остаётся справа и помещается без прокрутки', () => {
+test('панели из меню открываются слева рядом с Toolbox, граф справа не мельче минимальной высоты, нехватку закрывает прокрутка дока', () => {
   const css = read('site/sector/admin-edit/admin-edit.css');
   assert.match(css, /#adminEditorPanel:not\(\[data-active-screen="dependencies"\]\) \.admin-editor-heading\s*\{[^}]*left: calc\(var\(--toolbox-width\) \+ var\(--shell-gap\)\)/);
   assert.match(css, /#adminEditorPanel:not\(\[data-active-screen="dependencies"\]\) \.admin-editor-stage/);
-  assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-stage\s*\{[^}]*overflow: hidden/);
-  assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-graph-svg\s*\{[^}]*height: 100%[^}]*min-height: 0/);
+  assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-stage\s*\{[^}]*--graph-min-height: \d+px[^}]*overflow-y: auto/);
+  assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-graph-pane\s*\{[^}]*minmax\(var\(--graph-min-height\), 1fr\)/);
+  assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-graph-svg\s*\{[^}]*height: 100%[^}]*min-height: var\(--graph-min-height\)/);
   assert.match(css, /--toolbox-width: 67px/);
 });
 
