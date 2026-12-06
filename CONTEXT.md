@@ -1,8 +1,8 @@
 <!-- AUTO-GENERATED. DO NOT EDIT. npm run context -->
 # Контекст задачи
-context_version: 6
-head_sha: c8d1667 (на момент генерации); branch: arena/3a2c2114-timeline-project-sc2-github-io
-Снимок состояния (head_sha, base_sha): (b0ca6bb, 3615b37c30b7ec5b32b5eb30f2fab2bed221b7c3)
+context_version: 7
+head_sha: c56241d (на момент генерации); branch: arena/3a2c2114-timeline-project-sc2-github-io
+Снимок состояния (head_sha, base_sha): (c56241d, ab8c68e9d51abb4c2eb8704a3cacfbb4d60946d2)
 Факты и полномочия действуют для указанной пары; при изменении пары нужна повторная оценка.
 
 ## Правила
@@ -13,10 +13,10 @@ head_sha: c8d1667 (на момент генерации); branch: arena/3a2c2114
 Статусы: FACT — подтверждено; INFERENCE — вывод; UNKNOWN — неизвестно; NOT_CHECKED — не проверено; CONFLICT — противоречие.
 
 ## Активная задача
-- id: SECTOR-PROPERTY-OVERLAY
-- цель: Редактирование свойств систем и мест, отправка заявки через шлюз в GitHub Issue и последующее применение утверждённых правок в слое репозитория.
-- allowed_scope: src/atlas/, src/issue-gateway/, worker/, data/, templates/, tests/, tools/, docs/handoff/sector-object-properties-and-issues.md, docs/handoff/sector-property-issue-submission.md, docs/handoff/sector-issue-oauth-local.md, docs/admins/, CONTEXT.md, site/shared/styles.css, docs/handoff/sector-property-apply.md
-- out_of_scope: Живое применение заявок, изменение настроек App и запуск sync без отдельного разрешения, Создание новых процессов, скиллов и карточек, Перебазировка планетарных эталонов без решения владельца
+- id: SECTOR-EDITOR-AREAS
+- цель: Редактор сектора /sector/admin-edit/: границы сектора, гало и туманности как области, нейтральный слой и слияние контуров при рисовании; границы PR и остаток — docs/handoff/sector-editor-pr-report.md.
+- allowed_scope: src/atlas/, data/sector-areas.json, data/decisions.json, site/sector/admin-edit/, tests/, tools/, docs/admins/, docs/handoff/sector-editor-pr-report.md, CHANGELOG.md, CONTEXT.md, data/state.json
+- out_of_scope: Живая отправка Issue, запись data/sector-property-overlay.json, коммит App и публикация без отдельного разрешения, Создание новых процессов, скиллов и карточек, Перебазировка планетарных эталонов без решения владельца
 - verify_cmd: npm run typecheck && npm test && npm run build && npm run verify:docs
 
 ## Active decisions
@@ -44,8 +44,8 @@ head_sha: c8d1667 (на момент генерации); branch: arena/3a2c2114
 - FACT: на телефоне (≤700px) раскрытая панель редактора прокручивает навигацию: --shell-top=330px по замеру высоты перенесённой навигации, а .admin-editor-nav стоит top:0 своей полосы (76px). Перекрытие 244px есть и на базе 5573d86; правка требует решения владельца о том, как на телефоне делить экран между навигацией и доком.
 
 ## Последняя передача
-- FACT: починены два дефекта рисования, воспроизведённые в браузере. Форма не совпадала с предпросмотром: createDefaultState давал rounding 1, Chaikin превращал прямоугольник из 4 вершин в 8. Теперь новая фигура начинается с rounding 0, сглаживание осталось параметром состояния.
-- FACT: «Кисть, px» была фиктивной. Добавлено необязательное AreaStroke.width (старые документы валидны), толщина проходит через normalizeStrokeForArea, snapAndRecordStroke, strokesFor, PaintedRing.width, SceneAreaRing.strokeWidth до strokeOneRing; createArea больше не теряет поле; предпросмотр рисуется той же толщиной, что попадёт в документ.
-- FACT: npm test 989 тестов: 981 pass / 0 fail / 8 известных skip. sector-areas-editor-ui 64/64, sector-areas-render 18/18, sector-areas-editor 26/26. typecheck, build, lint, verify:docs, verify:publish, verify:no-raster, verify:address, verify:sector-core, verify:contract, check:planet-core зелёные.
-- FACT: браузерный прогон 1533x737 DPR1.25 реальными событиями мыши: пунктир предпросмотра совпадает с итоговой обводкой, прямоугольник остаётся прямоугольником, кисть 40 даёт толстую обводку, 0 ошибок страницы.
-- NOT_CHECKED: check:fast в песочнице не проверить — клон обрезан, main и origin/main по одному коммиту без общей истории (git diff main...HEAD падает). Ранее гейт был красным на трёх предсуществующих пунктах, не связанных с правкой. Визуальная приёмка рисования — за владельцем. HOLD не снят.
+- FACT: границы сектора, гало и туманности перенесены в data/sector-areas.json как области с полем boundary (решение sector-bounds-in-areas); sector-bounds.json удалён; «Линии» пишут в общий журнал областей; карта /sector/ совпала попиксельно (d765f64).
+- FACT: добавлен нейтральный слой neutral (фракция не применяется) и переключатель «Формировать границы по новым изменениям»: сливаются только фигуры с AreaStroke.merge, прежние не меняются (d865895, c56241d).
+- FACT: на c56241d npm test 1002 pass / 0 fail / 8 skip; typecheck, build, verify:docs, eslint зелёные; браузерные прогоны реальной мышью; Pages выложен с ветки (47575175164).
+- NOT_CHECKED: визуальная приёмка владельцем; ревизия слияния по указанию владельца не засчитана как раунд; github.io из песочницы недоступен.
+- NOT_CHECKED: защита объектов границ от «Удалить»/«Залить»/«Закрасить», розовая пунктирная рамка после слияния, решения по maxPull, удалению с потомком, «Редактируется…» после Esc — см. docs/handoff/sector-editor-pr-report.md.
