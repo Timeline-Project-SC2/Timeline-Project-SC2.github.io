@@ -8,7 +8,8 @@ const require = createRequire(import.meta.url);
 const scene = require('../src/atlas/sector-scene.ts');
 const ladder = require('../src/atlas/level-ladder.ts');
 const address = require('../src/atlas/sector-address.ts');
-const { parseBounds } = require('../src/atlas/sector-bounds.ts');
+const { boundsFromAreas } = require('../src/atlas/sector-areas-bounds.ts');
+const { parseSectorAreas } = require('../src/atlas/sector-areas-contract.ts');
 
 const {
   APERTURE_FIRST_LEVEL,
@@ -46,9 +47,10 @@ const {
   worldToScreen,
 } = scene;
 
-const SECTOR_BOUNDS = parseBounds(
-  readFileSync(fileURLToPath(new URL('../data/sector-bounds.json', import.meta.url)), 'utf8'),
-);
+// Границы сектора строятся из документа областей (решение sector-bounds-in-areas).
+const SECTOR_BOUNDS = boundsFromAreas(parseSectorAreas(
+  readFileSync(fileURLToPath(new URL('../data/sector-areas.json', import.meta.url)), 'utf8'),
+));
 
 const DESKTOP = { w: 1920, h: 1080 };
 const PHONE = { w: 390, h: 844 };
@@ -507,7 +509,7 @@ test('на L0…L12 сцена не содержит ни одного прим�
   }
 });
 
-test('B1–B4: контуры границ сектора и гало на L0…L12 (data/sector-bounds.json)', () => {
+test('B1–B4: контуры границ сектора и гало на L0…L12 (границы из data/sector-areas.json)', () => {
   // B1: на L0 и на L9 сцена содержит 4 примитива kind 'bounds' при переданных данных и 0 — без них.
   for (const level of [0, 12]) {
     const withBounds = sceneAt(level, { extra: { sectorBounds: SECTOR_BOUNDS } });

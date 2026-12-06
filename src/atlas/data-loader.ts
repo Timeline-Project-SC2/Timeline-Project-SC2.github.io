@@ -29,7 +29,7 @@ import type {
   SystemRecord,
   UnknownRecord,
 } from './config.ts';
-import { parseBounds } from './sector-bounds.ts';
+import { boundsFromAreas } from './sector-areas-bounds.ts';
 import { applyPropertyOverlay, parsePropertyOverlay } from './sector-property-overlay.ts';
 import type { PropertyOverlay, PropertyOverride } from './sector-property-overlay.ts';
 import type { PropertySnapshot, PropertySnapshotField } from './sector-property-session.ts';
@@ -132,19 +132,19 @@ export function createDataLoader(kernel: AtlasKernel): DataLoaderApi {
       .catch(function () { return fallback; });
   }
 
-  function fetchSectorBounds(url: string): Promise<SectorBounds | null> {
-    return fetch(url, { credentials: 'same-origin' })
-      .then(function (response) {
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        return response.json() as Promise<unknown>;
-      })
-      .then(function (raw) {
-        return parseBounds(raw);
-      })
-      .catch(function (err) {
-        console.error('Границы сектора: ' + (err instanceof Error ? err.message : String(err)));
-        return null;
-      });
+  /**
+   * Границы сектора (контур, гало, туманности) строятся из документа областей:
+   * отдельного файла `sector-bounds.json` больше нет (решение
+   * `sector-bounds-in-areas`). Ошибка в объекте границ не роняет карту.
+   */
+  function sectorBoundsOf(doc: SectorAreasDoc | null): SectorBounds | null {
+    if (doc === null) return null;
+    try {
+      return boundsFromAreas(doc);
+    } catch (err) {
+      console.error('Границы сектора: ' + (err instanceof Error ? err.message : String(err)));
+      return null;
+    }
   }
 
   /** Области редактора границ: тот же файл `data/sector-areas.json`, что и у `/sector/`. */
@@ -544,9 +544,6 @@ export function createDataLoader(kernel: AtlasKernel): DataLoaderApi {
     capturedInputs = new Map();
     const inline = window.__MAP_DATA__;
     if (inline && inline.systems) {
-      const inlineBoundsPromise: Promise<SectorBounds | null> = inline.sectorBounds !== undefined
-        ? Promise.resolve(inline.sectorBounds)
-        : fetchSectorBounds(CONFIG.data.dir + CONFIG.data.bounds);
       const inlineAreasPromise: Promise<SectorAreasDoc | null> = inline.sectorAreas !== undefined
         ? Promise.resolve(inline.sectorAreas)
         : fetchSectorAreas(CONFIG.data.dir + CONFIG.data.areas);
@@ -555,10 +552,10 @@ export function createDataLoader(kernel: AtlasKernel): DataLoaderApi {
         fetchCSV('/data/places.csv', true),
         fetchCSV(CONFIG.data.dir + CONFIG.data.generation),
         fetchCSV('/data/factions.csv'),
-        inlineBoundsPromise,
         inlineAreasPromise,
         fetchPropertyOverlay(CONFIG.data.dir + CONFIG.data.propertyOverlay)
-      ]).then(function ([systemRows, placeRows, generationRows, factionRows, sectorBounds, sectorAreas, propertyOverlay]) {
+      ]).then(function ([systemRows, placeRows, generationRows, factionRows, sectorAreas, propertyOverlay]) {
+        const sectorBounds = inline.sectorBounds !== undefined ? inline.sectorBounds : sectorBoundsOf(sectorAreas);
         preparePropertyChanges(propertyOverlay, systemRows, placeRows);
         setFactionRows(factionRows);
         state.sectorBounds = sectorBounds;
@@ -592,14 +589,14 @@ export function createDataLoader(kernel: AtlasKernel): DataLoaderApi {
         fetchJSON<PlaceRecord[]>(dir + CONFIG.data.planets + suffix, []),
         fetchJSON<AtlasOverrides>(dir + CONFIG.data.overrides + suffix, { systems: {} }),
         fetchJSON<MapLabel[]>(dir + CONFIG.data.labels + suffix, []),
-        fetchSectorBounds(dir + CONFIG.data.bounds + suffix),
         fetchSectorAreas(dir + CONFIG.data.areas + suffix),
         fetchCSV('/data/systems.csv' + suffix, true),
         fetchCSV('/data/places.csv' + suffix, true),
         fetchCSV(CONFIG.data.dir + CONFIG.data.generation + suffix),
         fetchCSV('/data/factions.csv' + suffix),
         fetchPropertyOverlay(dir + CONFIG.data.propertyOverlay + suffix)
-      ]).then(function ([systemsJson, planetsJson, overrides, labels, sectorBounds, sectorAreas, systemRows, placeRows, generationRows, factionRows, propertyOverlay]) {
+      ]).then(function ([systemsJson, planetsJson, overrides, labels, sectorAreas, systemRows, placeRows, generationRows, factionRows, propertyOverlay]) {
+        const sectorBounds = sectorBoundsOf(sectorAreas);
         preparePropertyChanges(propertyOverlay, systemRows, placeRows);
         setFactionRows(factionRows);
         state.sectorBounds = sectorBounds;

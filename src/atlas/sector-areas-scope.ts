@@ -4,7 +4,7 @@
  * в мировых координатах `0…10000`. Кисть не импортирует поле и рендерер — она
  * потребляет интерфейс `Scope` (`isInside`, расстояние, классификация) и
  * возвращает `Area`/`State`. Адаптеры подключают существующие границы
- * (`data/sector-bounds.json`, `nebula-model.ts`) и не мутируют их.
+ * (объекты границ `data/sector-areas.json`, `nebula-model.ts`) и не мутируют их.
  *
  * Пограничный мир — не scope, а отдельный уровень систем: см. `sector-areas-border-world.ts`.
  */
@@ -94,7 +94,7 @@ export function scopesFromBounds(bounds: SectorBounds): readonly Scope[] {
     label: primitive.label,
     // Линия гало площади не имеет: rings пуст, принадлежность — `unknown`.
     rings: primitive.kind === 'halo' ? [] : [primitive.points],
-    source: 'data/sector-bounds.json',
+    source: bounds.source,
     style: {
       fill: primitive.kind === 'nebula' ? 'rgba(150,110,220,0.14)' : 'rgba(120,160,220,0.12)',
       stroke: primitive.style.color === 'nebula' ? 'rgba(190,150,255,0.7)' : 'rgba(160,200,255,0.65)',

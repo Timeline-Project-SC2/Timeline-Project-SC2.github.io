@@ -31,8 +31,8 @@ export const CONFIG = {
     overrides: 'system-overrides.json',
     propertyOverlay: 'sector-property-overlay.json',
     labels: 'map-labels.json',
-    bounds: 'sector-bounds.json',
     // Области редактора границ: черновик и публичный просмотр читают один файл.
+    // Из него же строятся границы сектора, гало и туманности (sector-bounds-in-areas).
     areas: 'sector-areas.json',
     // Снимок профилей планет (Этап 7): place_id -> пресет, радиус, статус и ключ PG1.
     generation: 'planet-generation.csv',
@@ -566,6 +566,12 @@ export interface AtlasKernel {
   dossier: DossierCardApi;
   coords: CoordsReadoutApi;
   app: AtlasShellApi;
+  propertyRequest?: {
+    bind(): void;
+    open(dataset: 'systems' | 'places', recordId: string): void;
+    openRequests(): void;
+    destroy(): void;
+  };
 }
 
 declare global {

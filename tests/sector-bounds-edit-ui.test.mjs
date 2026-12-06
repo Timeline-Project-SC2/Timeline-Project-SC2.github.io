@@ -21,8 +21,10 @@ import { createSectorBoundsEditUi, OVERLAY_CLASS } from '../src/atlas/sector-bou
 import { isTextEntryTarget } from '../src/atlas/pointer-rules.ts';
 import { hotkeyOwnedByLineMode } from '../src/atlas/sector-areas-editor-ui.ts';
 import { parseBounds } from '../src/atlas/sector-bounds.ts';
+import { boundsFromAreas } from '../src/atlas/sector-areas-bounds.ts';
+import { parseSectorAreas } from '../src/atlas/sector-areas-contract.ts';
 
-const realBounds = parseBounds(await readFile(new URL('../data/sector-bounds.json', import.meta.url), 'utf8'));
+const realBounds = boundsFromAreas(parseSectorAreas(await readFile(new URL('../data/sector-areas.json', import.meta.url), 'utf8')));
 
 /** Маленький открытый контур с известными координатами: клики и перетаскивание. */
 const lineDoc = {
@@ -206,7 +208,7 @@ globalThis.document = {
 };
 
 /** Стадия карты, канва, панель и ядро карты — как в бою, но без браузера. */
-function harness(sectorBounds = realBounds) {
+function harness(sectorBounds = realBounds, extra = {}) {
   created.length = 0;
   const stage = new FakeNode('main');
   stage.clientWidth = 800;
@@ -247,6 +249,7 @@ function harness(sectorBounds = realBounds) {
     canvas,
     onActivate() { counts.activate += 1; },
     onDeactivate() { counts.deactivate += 1; },
+    ...extra,
   });
   return {
     ui, kernel, stage, canvas, panel, block, buttons, counts, frame,
@@ -496,7 +499,7 @@ test('импорт: выгруженный JSON принимается, мусо
   const env = harness();
   const json = env.ui.exportJson();
   const parsed = JSON.parse(json);
-  assert.equal(parsed.bounds.length, realBounds.bounds.length, 'экспорт в схеме data/sector-bounds.json');
+  assert.equal(parsed.bounds.length, realBounds.bounds.length, 'экспорт в схеме SectorBounds');
 
   assert.equal(env.ui.importJson(json), true);
   assert.deepEqual(env.ui.session().doc, realBounds, 'документ восстановлен');
@@ -660,5 +663,34 @@ test('создание объекта: Escape и выключение не ме�
   env.ui.setEnabled(false);
   env.click('bounds-finish');
   assert.deepEqual(env.ui.session().doc, realBounds);
+  env.ui.destroy();
+});
+
+/* ------------------------------------- связка с документом областей */
+
+test('связка: правка уходит в onDocChange, внешнее изменение границ подхватывается', () => {
+  const published = [];
+  let refusal = null;
+  const env = harness(realBounds, { onDocChange(doc) { published.push(doc); return refusal; } });
+  const moved = {
+    ...realBounds,
+    bounds: realBounds.bounds.map((item, index) => (index === 1 ? { ...item, points: item.points.map(([x, y]) => [x, y + 5]) } : item)),
+  };
+  assert.equal(env.ui.importJson(JSON.stringify(moved)), true);
+  assert.equal(published.length, 1, 'изменённый документ отдан наружу один раз');
+  assert.deepEqual(published[0].bounds[1].points, moved.bounds[1].points);
+  env.ui.refresh();
+  assert.equal(published.length, 1, 'перерисовка без правки наружу не пишет');
+
+  // Внешний источник (журнал областей) вернул прежние границы.
+  env.kernel.state.sectorBounds = realBounds;
+  env.ui.refresh();
+  assert.deepEqual(env.ui.session().doc.bounds, realBounds.bounds, 'сессия перестроена по состоянию карты');
+  assert.match(env.block.innerHTML, /Границы обновлены из документа областей/u);
+  assert.equal(published.length, 1, 'подхват внешнего изменения не пишется обратно');
+
+  refusal = 'идентификатор уже занят';
+  assert.equal(env.ui.importJson(JSON.stringify(moved)), true);
+  assert.match(env.block.innerHTML, /не записана в документ областей: идентификатор уже занят/u);
   env.ui.destroy();
 });

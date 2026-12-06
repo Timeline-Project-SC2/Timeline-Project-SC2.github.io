@@ -1,9 +1,458 @@
 {
   "version": 2,
   "mapSize": 10000,
-  "modes": ["political", "military", "economy", "tension"],
-  "experimentalModes": ["ecology", "history"],
-  "areas": [],
+  "modes": [
+    "political",
+    "military",
+    "economy",
+    "tension",
+    "neutral"
+  ],
+  "experimentalModes": [
+    "ecology",
+    "history"
+  ],
+  "areas": [
+    {
+      "id": "sector.outline",
+      "name": "Сектор Копрулу",
+      "parentId": null,
+      "address": null,
+      "source": "import",
+      "closed": true,
+      "rings": [
+        [
+          [
+            8024,
+            2788
+          ],
+          [
+            8431,
+            3017
+          ],
+          [
+            9171,
+            3428
+          ],
+          [
+            9254,
+            4160
+          ],
+          [
+            9301,
+            4632
+          ],
+          [
+            8807,
+            4964
+          ],
+          [
+            8739,
+            5580
+          ],
+          [
+            8251,
+            5844
+          ],
+          [
+            7401,
+            6137
+          ],
+          [
+            6566,
+            6860
+          ],
+          [
+            5487,
+            6884
+          ],
+          [
+            5210,
+            7079
+          ],
+          [
+            4954,
+            7080
+          ],
+          [
+            4761,
+            6900
+          ],
+          [
+            4602,
+            6720
+          ],
+          [
+            4662,
+            6300
+          ],
+          [
+            4714,
+            6096
+          ],
+          [
+            4831,
+            5999
+          ],
+          [
+            5106,
+            5640
+          ],
+          [
+            5298,
+            5400
+          ],
+          [
+            5569,
+            5220
+          ],
+          [
+            5708,
+            5100
+          ],
+          [
+            5792,
+            4860
+          ],
+          [
+            5895,
+            4578
+          ],
+          [
+            6016,
+            4232
+          ],
+          [
+            6119,
+            3312
+          ],
+          [
+            6796,
+            2952
+          ],
+          [
+            8024,
+            2788
+          ]
+        ]
+      ],
+      "strokes": [],
+      "states": [],
+      "scopeId": null,
+      "location": null,
+      "detail": null,
+      "distance": null,
+      "band": null,
+      "events": [],
+      "contourAnchors": [],
+      "boundary": {
+        "kind": "sector",
+        "style": {
+          "strokeWidth": 3,
+          "dash": [],
+          "color": "tactical"
+        }
+      }
+    },
+    {
+      "id": "halo.dashed",
+      "name": "Галактическое гало",
+      "parentId": null,
+      "address": null,
+      "source": "import",
+      "closed": false,
+      "rings": [
+        [
+          [
+            200,
+            3580
+          ],
+          [
+            475,
+            3694
+          ],
+          [
+            805,
+            3714
+          ],
+          [
+            1120,
+            3800
+          ],
+          [
+            1600,
+            3800
+          ],
+          [
+            2733,
+            3914
+          ],
+          [
+            3863,
+            4085
+          ],
+          [
+            4983,
+            4326
+          ],
+          [
+            6063,
+            4632
+          ],
+          [
+            7130,
+            5027
+          ],
+          [
+            8017,
+            5400
+          ],
+          [
+            8887,
+            5822
+          ],
+          [
+            9600,
+            6197
+          ]
+        ]
+      ],
+      "strokes": [],
+      "states": [],
+      "scopeId": null,
+      "location": null,
+      "detail": null,
+      "distance": null,
+      "band": null,
+      "events": [],
+      "contourAnchors": [],
+      "boundary": {
+        "kind": "halo",
+        "style": {
+          "strokeWidth": 2,
+          "dash": [
+            12,
+            8
+          ],
+          "color": "nebula"
+        }
+      }
+    },
+    {
+      "id": "nebula.lost-signals",
+      "name": "Zone of Lost Signals / Nebula class B",
+      "parentId": null,
+      "address": null,
+      "source": "import",
+      "closed": true,
+      "rings": [
+        [
+          [
+            0,
+            3610
+          ],
+          [
+            798,
+            3573
+          ],
+          [
+            1307,
+            3762
+          ],
+          [
+            1889,
+            4153
+          ],
+          [
+            2014,
+            4295
+          ],
+          [
+            1991,
+            4717
+          ],
+          [
+            1492,
+            5173
+          ],
+          [
+            1828,
+            5600
+          ],
+          [
+            1990,
+            6285
+          ],
+          [
+            1677,
+            6535
+          ],
+          [
+            1488,
+            6609
+          ],
+          [
+            1206,
+            6594
+          ],
+          [
+            948,
+            6548
+          ],
+          [
+            729,
+            6410
+          ],
+          [
+            442,
+            5939
+          ],
+          [
+            274,
+            5729
+          ],
+          [
+            0,
+            5630
+          ],
+          [
+            0,
+            3610
+          ]
+        ]
+      ],
+      "strokes": [],
+      "states": [],
+      "scopeId": null,
+      "location": null,
+      "detail": null,
+      "distance": null,
+      "band": null,
+      "events": [],
+      "contourAnchors": [],
+      "boundary": {
+        "kind": "nebula",
+        "style": {
+          "strokeWidth": 2,
+          "dash": [],
+          "color": "nebula"
+        }
+      }
+    },
+    {
+      "id": "nebula.fog-echos",
+      "name": "Fog of Echos / Nebula class A",
+      "parentId": null,
+      "address": null,
+      "source": "import",
+      "closed": true,
+      "rings": [
+        [
+          [
+            2716,
+            10000
+          ],
+          [
+            2716,
+            9720
+          ],
+          [
+            2816,
+            9525
+          ],
+          [
+            3199,
+            9432
+          ],
+          [
+            3606,
+            9358
+          ],
+          [
+            4023,
+            9242
+          ],
+          [
+            4394,
+            9023
+          ],
+          [
+            4700,
+            8865
+          ],
+          [
+            5013,
+            8826
+          ],
+          [
+            5319,
+            8900
+          ],
+          [
+            5655,
+            8997
+          ],
+          [
+            5987,
+            9002
+          ],
+          [
+            6329,
+            8919
+          ],
+          [
+            6635,
+            8790
+          ],
+          [
+            6935,
+            8742
+          ],
+          [
+            7255,
+            8839
+          ],
+          [
+            7523,
+            9042
+          ],
+          [
+            7706,
+            9315
+          ],
+          [
+            7839,
+            9667
+          ],
+          [
+            7900,
+            10000
+          ],
+          [
+            2716,
+            10000
+          ]
+        ]
+      ],
+      "strokes": [],
+      "states": [],
+      "scopeId": null,
+      "location": null,
+      "detail": null,
+      "distance": null,
+      "band": null,
+      "events": [],
+      "contourAnchors": [],
+      "boundary": {
+        "kind": "nebula",
+        "style": {
+          "strokeWidth": 2,
+          "dash": [],
+          "color": "tactical"
+        }
+      }
+    }
+  ],
   "overrides": [],
   "events": [],
   "groups": [],

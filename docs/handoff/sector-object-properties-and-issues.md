@@ -47,7 +47,7 @@
 |---|---|---|
 | Система | `data/systems.csv`: `system_id,name,type,x,y,faction,net_id,description,source_url` | `SystemRecord`: `id,name,systemType,coord,primaryFaction,note,sourceUrl,net_id` |
 | Место/планета/отдельная точка | `data/places.csv`: `ID,name,type,system_id,x,y,faction,description,source_url` | `mapPlaceRow`: `id,name,placeTypes,systemId,coord,pointOfInterest,note,sourceUrl` |
-| Граница/гало/туманность | `data/sector-bounds.json` | `id,kind,label,points,style,blink?,soft?`; поля description сейчас нет |
+| Граница/гало/туманность | `data/sector-areas.json`, области с полем `boundary` (до 2026-12-05 — `data/sector-bounds.json`) | `SectorBounds` из `boundsFromAreas`: `id,kind,label,points,style,blink?,soft?`; поля description сейчас нет |
 | Область | `data/sector-areas.json` | отдельная модель областей, состояний, групп и пар |
 
 Проверено по `src/atlas/data-loader.ts`, `sector-bounds.ts` и заголовкам CSV.

@@ -11,6 +11,8 @@
  * `KP·…` — справочный, а каскад идёт по явному `parentId`.
  */
 
+import type { NebulaBlink } from './nebula-model.ts';
+
 export const SECTOR_AREAS_SCHEMA_VERSION = 2;
 export const SUPPORTED_SECTOR_AREAS_VERSIONS = Object.freeze([1, SECTOR_AREAS_SCHEMA_VERSION] as const);
 export const SECTOR_AREAS_MAP_SIZE = 10000;
@@ -21,11 +23,15 @@ export const MAX_LEVEL = 12;
 
 /* ------------------------------------------------------------------- режимы */
 
-export type Mode = 'political' | 'military' | 'economy' | 'tension';
+/**
+ * Слои (режимы) карты. `neutral` — нейтральный слой: геометрия без фракционной
+ * окраски; цвет всегда нейтральный, фракция в нём не применяется.
+ */
+export type Mode = 'political' | 'military' | 'economy' | 'tension' | 'neutral';
 export type ExperimentalMode = 'ecology' | 'history';
 export type AnyMode = Mode | ExperimentalMode;
 
-export const MODES: readonly Mode[] = Object.freeze(['political', 'military', 'economy', 'tension']);
+export const MODES: readonly Mode[] = Object.freeze(['political', 'military', 'economy', 'tension', 'neutral']);
 export const EXPERIMENTAL_MODES: readonly ExperimentalMode[] = Object.freeze(['ecology', 'history']);
 export const ALL_MODES: readonly AnyMode[] = Object.freeze([...MODES, ...EXPERIMENTAL_MODES]);
 
@@ -96,6 +102,21 @@ export interface AreaStroke {
   readonly id: string;
   readonly points: readonly AreaPoint[];
   readonly closed: boolean;
+  /**
+   * Толщина обводки штриха в пикселях экрана: та самая «Кисть, px» из панели.
+   * Хранится вместе со штрихом, иначе поле влияло бы только на предпросмотр,
+   * а сохранённая фигура рисовалась бы постоянной толщиной. Необязательное:
+   * старые документы без поля читаются как раньше, `undefined` — толщина
+   * берётся из состояния области.
+   */
+  readonly width?: number;
+  /**
+   * Штрих нарисован с включённым «Формировать границы по новым изменениям».
+   * Сливаются между собой только такие штрихи: фигуры, нарисованные без
+   * переключателя, свои внутренние границы сохраняют. Необязательное поле:
+   * в старых документах его нет — штрих считается обычным.
+   */
+  readonly merge?: boolean;
 }
 
 /* ------------------------------------------------------------------ градиент */
@@ -180,6 +201,34 @@ export interface AreaEvent {
   readonly note: string | null;
 }
 
+/* ------------------------------------------------------------ объект границ */
+
+/**
+ * Объект границ сектора, перенесённый в документ областей: контур сектора
+ * Копрулу, гало или туманность. Документ областей — единственный источник этих
+ * контуров; прежний `SectorBounds` для отрисовки, облаков туманностей и обрезки
+ * гало строится из таких областей (`sector-areas-bounds.ts`).
+ */
+export type BoundaryKind = 'sector' | 'halo' | 'nebula';
+export const BOUNDARY_KINDS: readonly BoundaryKind[] = Object.freeze(['sector', 'halo', 'nebula']);
+export type BoundaryColor = 'nebula' | 'tactical';
+export const BOUNDARY_COLORS: readonly BoundaryColor[] = Object.freeze(['nebula', 'tactical']);
+
+export interface BoundaryStyle {
+  readonly strokeWidth: number;
+  readonly dash: readonly number[];
+  readonly color: BoundaryColor;
+}
+
+export interface AreaBoundary {
+  readonly kind: BoundaryKind;
+  readonly style: BoundaryStyle;
+  /** Индексы вспомогательных вершин правки «Линии» в кольце области. */
+  readonly soft?: readonly number[];
+  /** Мигание облака туманности; полная проверка — `validBlink` при сборке границ. */
+  readonly blink?: NebulaBlink;
+}
+
 /* ---------------------------------------------------------------------- область */
 
 export interface Area {
@@ -210,6 +259,12 @@ export interface Area {
    * на кольцо. Необязательное поле: области без якорей правятся как прежде.
    */
   readonly contourAnchors?: readonly ContourAnchors[];
+  /**
+   * Объект границ сектора (сектор, гало, туманность). Геометрия — первое кольцо
+   * `rings`; у гало область открытая (`closed: false`). Поле отсутствует у
+   * обычных областей.
+   */
+  readonly boundary?: AreaBoundary;
 }
 
 /* ---------------------------------------------------------- форс-закрашивание */
@@ -442,7 +497,19 @@ function parseStroke(value: unknown, message: string): AreaStroke {
     return invalid(`${message}: штрих ${id} должен иметь минимум 2 точки`);
   }
   const points = raw.points.map((point: unknown) => parsePoint(point, `${message}: точка штриха ${id}`));
-  return { id, points, closed };
+  // Толщина необязательна: документы без неё валидны, а мусорное значение
+  // отбрасывается, чтобы не ломать чтение старого черновика.
+  const width = raw.width === undefined || raw.width === null
+    ? undefined
+    : (typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width > 0 ? raw.width : undefined);
+  const merge = raw.merge === true;
+  return {
+    id,
+    points,
+    closed,
+    ...(width === undefined ? {} : { width }),
+    ...(merge ? { merge: true } : {}),
+  };
 }
 
 function parseStrokes(value: unknown, message: string): readonly AreaStroke[] {
@@ -557,6 +624,34 @@ function parseArea(value: unknown, message: string): Area {
     band: requireNullableString(raw.band, `${message}: полоса области`),
     events,
     contourAnchors: parseContourAnchors(raw.contourAnchors, `${message}: якоря контура`),
+    ...(raw.boundary === undefined || raw.boundary === null
+      ? {}
+      : { boundary: parseBoundary(raw.boundary, `${message}: объект границ`) }),
+  };
+}
+
+function parseBoundary(value: unknown, message: string): AreaBoundary {
+  const raw = asRecord(value, message);
+  const kind = requireOneOf(raw.kind, BOUNDARY_KINDS, `${message}: вид объекта`);
+  const style = asRecord(raw.style, `${message}: стиль`);
+  const strokeWidth = requireNumber(style.strokeWidth, `${message}: толщина линии`);
+  const dash = Array.isArray(style.dash)
+    ? style.dash.map((entry: unknown) => requireNumber(entry, `${message}: штрих пунктира`))
+    : invalid(`${message}: пунктир должен быть массивом`);
+  const color = requireOneOf(style.color, BOUNDARY_COLORS, `${message}: цвет линии`);
+  const soft = raw.soft === undefined || raw.soft === null
+    ? undefined
+    : (Array.isArray(raw.soft)
+      ? raw.soft.map((entry: unknown) => requireInteger(entry, `${message}: вспомогательная вершина`))
+      : invalid(`${message}: вспомогательные вершины должны быть массивом`));
+  const blink = raw.blink === undefined || raw.blink === null
+    ? undefined
+    : (asRecord(raw.blink, `${message}: мигание`) as unknown as NebulaBlink);
+  return {
+    kind,
+    style: { strokeWidth, dash, color },
+    ...(soft !== undefined && soft.length > 0 ? { soft } : {}),
+    ...(blink !== undefined ? { blink } : {}),
   };
 }
 
@@ -808,6 +903,27 @@ export function validateSectorAreas(doc: SectorAreasDoc, context?: ValidationCon
       }
     }
 
+    if (area.boundary !== undefined) {
+      const ring = area.rings[0];
+      const halo = area.boundary.kind === 'halo';
+      if (area.rings.length !== 1 || ring === undefined) {
+        errors.push(`Область ${area.id}: объект границ должен иметь ровно одно кольцо.`);
+      } else if (halo && area.closed) {
+        errors.push(`Область ${area.id}: гало — открытая линия (closed: false).`);
+      } else if (!halo && !area.closed) {
+        errors.push(`Область ${area.id}: контур сектора или туманности должен быть замкнутым.`);
+      }
+      if (area.boundary.kind !== 'nebula' && area.boundary.blink !== undefined) {
+        errors.push(`Область ${area.id}: мигание допустимо только у туманности.`);
+      }
+      if (!(area.boundary.style.strokeWidth > 0)) {
+        errors.push(`Область ${area.id}: толщина линии объекта границ должна быть положительной.`);
+      }
+      if (strokes.length > 0) {
+        warnings.push(`Область ${area.id}: штрихи объекта границ не входят в его контур и на карте границ не видны.`);
+      }
+    }
+
     const contourUnitCount = area.rings.length + (area.closed ? strokes.filter((stroke) => stroke.closed).length : 0);
     for (const contour of area.contourAnchors ?? []) {
       if (contour.ringIndex < 0 || contour.ringIndex >= contourUnitCount) {
@@ -863,6 +979,9 @@ export function validateSectorAreas(doc: SectorAreasDoc, context?: ValidationCon
       }
       if (state.factionMode === 'pair' && state.factionIds.length === 2 && state.factionIds[0] === state.factionIds[1]) {
         errors.push(`Область ${area.id}: состояние ${state.id} — фракции пары должны различаться.`);
+      }
+      if (state.mode === 'neutral' && state.factionMode !== 'neutral') {
+        warnings.push(`Область ${area.id}: состояние ${state.id} — в нейтральном слое фракция не отображается.`);
       }
       if (state.factionMode === 'neutral' && state.factionIds.length !== 0) {
         errors.push(`Область ${area.id}: состояние ${state.id} — нейтральное состояние не ссылается на фракции.`);
@@ -1071,6 +1190,10 @@ export function createArea(input: {
         id: stroke.id,
         points: stroke.points.map((point): AreaPoint => [point[0], point[1]]),
         closed: stroke.closed,
+        // Толщина — часть штриха: без неё она терялась бы при создании области,
+        // и поле «Кисть, px» снова не доходило бы до сохранённой фигуры.
+        ...(stroke.width === undefined ? {} : { width: stroke.width }),
+        ...(stroke.merge === true ? { merge: true } : {}),
       })),
     states: [],
     scopeId: null,

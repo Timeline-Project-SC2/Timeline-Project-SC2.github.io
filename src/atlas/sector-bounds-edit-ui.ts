@@ -20,7 +20,7 @@
  * модулю: hook `isLineMode` в редакторе областей пропускает обе клавиши.
  */
 
-import { escapeHtml } from './config.ts';
+import { escapeHtml, plural } from './config.ts';
 import type { AtlasKernel, MapPoint } from './config.ts';
 import { canStartStroke, canContinueStroke, isTextEntryTarget } from './pointer-rules.ts';
 import {
@@ -54,6 +54,12 @@ export interface SectorBoundsEditUiOptions {
   readonly onActivate?: () => void;
   /** Линейная правка выключена — вызывается при выключении. */
   readonly onDeactivate?: () => void;
+  /**
+   * Документ границ изменён правкой «Линий». Источник истины — документ
+   * областей (решение `sector-bounds-in-areas`): приложение записывает правку
+   * туда одной записью журнала. Строка — причина отказа записи.
+   */
+  readonly onDocChange?: (doc: SectorBounds) => string | null;
 }
 
 export interface SectorBoundsEditUiApi {
@@ -138,10 +144,36 @@ export function createSectorBoundsEditUi(options: SectorBoundsEditUiOptions): Se
 
   /* ------------------------------------------------------- документ в ядро */
 
+  /* Документ, уже отданный наружу: повторная запись в журнал областей не нужна. */
+  let publishedDoc: SectorBounds = session.doc;
+
   function apply(): void {
     kernel.state.sectorBounds = session.doc;
+    if (session.doc !== publishedDoc) {
+      publishedDoc = session.doc;
+      const refused = options.onDocChange?.(session.doc) ?? null;
+      if (refused !== null) notice = `Правка не записана в документ областей: ${refused}`;
+    }
     kernel.renderer.requestRender();
     refresh();
+  }
+
+  /**
+   * Границы на карте изменились вне «Линий» (правка якорями, отмена в журнале
+   * областей, загрузка документа): сессия «Линий» перестраивается по ним, её
+   * личная история начинается заново. Во время тяги не трогаем — коммит тяги
+   * сам отдаст документ наружу.
+   */
+  function syncFromState(): void {
+    const external = kernel.state.sectorBounds;
+    if (external === null || external === undefined || external === session.doc || dragging) return;
+    if (JSON.stringify(external.bounds) === JSON.stringify(session.doc.bounds)) return;
+    draftKind = null;
+    draftPoints = [];
+    session = importBoundsEdit(external);
+    publishedDoc = session.doc;
+    if (!session.doc.bounds.some((item) => item.id === objectId)) objectId = session.doc.bounds[0]?.id ?? '';
+    notice = 'Границы обновлены из документа областей; история «Линий» начата заново.';
   }
 
   function commit(next: BoundsEditSession): void {
@@ -400,7 +432,7 @@ export function createSectorBoundsEditUi(options: SectorBoundsEditUiOptions): Se
         + '<button type="button" class="admin-editor-tool" data-action="bounds-create" data-kind="sector">Новая граница</button>'
         + '<button type="button" class="admin-editor-tool" data-action="bounds-create" data-kind="nebula">Новая туманность</button>'
         + '<button type="button" class="admin-editor-tool" data-action="bounds-create" data-kind="halo">Новое гало</button></div>',
-      draftKind ? `<p role="status">Создание: ${draftPoints.length} точек. Отметьте вершины кликами на карте. Гало — открытая линия, остальные контуры замыкаются.</p>
+      draftKind ? `<p role="status">Создание: ${draftPoints.length} ${plural(draftPoints.length, ['точка', 'точки', 'точек'])}. Отметьте вершины кликами на карте. Гало — открытая линия, остальные контуры замыкаются.</p>
         <div class="admin-editor-tools"><button type="button" class="admin-editor-tool" data-action="bounds-finish">Создать объект</button>
         <button type="button" class="admin-editor-tool" data-action="bounds-back">Убрать последнюю точку</button>
         <button type="button" class="admin-editor-tool" data-action="bounds-cancel">Отмена</button></div>` : '',
@@ -438,6 +470,7 @@ export function createSectorBoundsEditUi(options: SectorBoundsEditUiOptions): Se
   }
 
   function refresh(): void {
+    syncFromState();
     if (panel !== null) {
       const block = panel.querySelector('[data-editor-block="lines"]');
       if (block !== null) block.innerHTML = linesBlockHtml();

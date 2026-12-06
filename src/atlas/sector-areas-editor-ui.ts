@@ -12,7 +12,7 @@
  * остаются карте, поэтому рисование не спорит с панорамой.
  */
 
-import { DEFAULT_GRADIENT, MODES, emptySectorAreasDoc, parseSectorAreas } from './sector-areas-contract.ts';
+import { DEFAULT_GRADIENT, MODES, SECTOR_AREAS_MAP_SIZE, emptySectorAreasDoc, parseSectorAreas } from './sector-areas-contract.ts';
 import type { Area, AreaEvent, AreaPoint, AreaState, Mode, Ring, SectorAreasDoc } from './sector-areas-contract.ts';
 import {
   addAreaFromSectorCell,
@@ -34,6 +34,7 @@ import {
   setMode,
   setParent,
   setSnapMode,
+  setMergeStrokes,
   setState,
   snapAndRecordStroke,
   thickenStroke,
@@ -98,14 +99,15 @@ import { NO_FACTION_KEY } from './config.ts';
 import { PROPERTY_FIELDS, createPropertySession, editProperty, propertyChanges, redoProperty, undoProperty } from './sector-property-session.ts';
 import type { PropertySession } from './sector-property-session.ts';
 import { preparePropertyDraft, restorePropertyDraft } from './sector-property-draft.ts';
-import { preparePropertyIssuePreview } from './sector-property-issue-preview.ts';
-import type { PropertyIssuePreview } from './sector-property-issue-preview.ts';
+import { preparePropertyLocalPreview } from './sector-property-issue-preview.ts';
+import type { PropertyLocalPreview } from './sector-property-issue-preview.ts';
 import { newRequestId, preparePropertyPacket } from './sector-property-packet.ts';
-import { SUBMIT_MESSAGES, readGatewayUrl, submitPropertyPacket } from './sector-property-submit.ts';
+import { SUBMIT_MESSAGES, readGatewayUrl, submitPropertyPacket, preparePropertySubmission } from './sector-property-submit.ts';
 import type { SubmitOutcome } from './sector-property-submit.ts';
 import type { PropertyField } from './sector-property-overlay.ts';
 import { canContinueStroke, canStartStroke, isDrawButton as isDrawButtonRule, isTextEntryTarget } from './pointer-rules.ts';
 import type { AtlasKernel } from './config.ts';
+import { boundaryLabel, boundsFromAreas } from './sector-areas-bounds.ts';
 
 export const DRAFT_KEY = 'timeline.sector-areas.draft.v1';
 export const PANEL_KEY = 'timeline.sector-areas.panel.v1';
@@ -320,7 +322,10 @@ export function createDefaultState(id: string, mode: Mode): AreaState {
     z: 10,
     priority: 0,
     lodBias: 0,
-    rounding: 1,
+    // Углы нарисованной фигуры остаются острыми: Chaikin превращал
+    // прямоугольник в восьмиугольник, и сохранённая форма не совпадала с
+    // предпросмотром. Сглаживание остаётся доступным параметром состояния.
+    rounding: 0,
     gradient: DEFAULT_GRADIENT,
     override: false,
     label: null,
@@ -592,6 +597,8 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
   let faction: string | null = null;
   let color = '#ffcc00';
   let notice: string | null = null;
+  /* Жест выходил за карту `0…SECTOR_AREAS_MAP_SIZE`: точки прижаты к краю, о чём надо сказать. */
+  let strayed = false;
   let capturedId: number | null = null;
 
   /* Выбранный в реестре модуль: панель показывает его свойства. */
@@ -601,11 +608,13 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
   let pointSession: PropertySession | null = null;
   let pointIndex = 0;
   let pointNotice: string | null = null;
-  let pointReview: { preview: PropertyIssuePreview; acknowledged: boolean; confirmed: boolean } | null = null;
+  let pointReview: { preview: PropertyLocalPreview; acknowledged: boolean; confirmed: boolean } | null = null;
   /** Заявка, подготовленная к отправке: ID попытки фиксируется до запроса. */
-  let pointSubmission: { requestId: string; title: string; body: string; snapshot: string; fromPreview: boolean } | null = null;
+  let pointSubmission: { requestId: string; threadId: string; fingerprint: string; snapshot: string } | null = null;
   let pointSubmitState: 'idle' | 'sending' = 'idle';
   let pointSubmitOutcome: SubmitOutcome | null = null;
+  /** Нить последней созданной заявки: следующая правка становится её версией. */
+  let pointThread: { threadId: string; number?: number } | null = null;
   /* Фильтр отображаемых рёбер графа модулей: состояние интерфейса, не документа. */
   let relationFilter: RelationFilter = 'all';
   /* Предпросмотр «было → стало»: сравнение с документом на момент открытия. */
@@ -632,9 +641,44 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     return session.doc.areas.find((area) => area.id === session.selection) ?? null;
   }
 
+  /* Документ, по которому последний раз собирались границы сектора. */
+  let boundsSourceDoc: SectorAreasDoc | null = null;
+
+  /**
+   * Границы сектора, гало и туманности строятся из объектов границ документа
+   * (решение `sector-bounds-in-areas`). Если их содержимое не изменилось,
+   * прежний объект остаётся на месте: облака туманностей не пересэмплируются
+   * на каждую правку обычной области.
+   */
+  function applyBounds(): void {
+    if (boundsSourceDoc === session.doc) return;
+    boundsSourceDoc = session.doc;
+    let next;
+    try {
+      next = boundsFromAreas(session.doc);
+    } catch (error) {
+      notice = 'Границы сектора на карте не обновлены: ' + (error instanceof Error ? error.message : 'некорректный объект границ') + '.';
+      return;
+    }
+    const current = kernel.state.sectorBounds;
+    if (current !== null && current !== undefined && JSON.stringify(current.bounds) === JSON.stringify(next.bounds)) return;
+    kernel.state.sectorBounds = next;
+  }
+
+  /**
+   * Куда пишется новый штрих: в выбранную область, но не в объект границ —
+   * у него один контур, и лишний штрих на карте границ не виден. Штрих при
+   * выбранном объекте границ создаёт новую область.
+   */
+  function strokeTarget(): Area | null {
+    const active = selected();
+    return active !== null && active.boundary !== undefined ? null : active;
+  }
+
   /** Кладёт документ обратно в состояние карты — рендер читает его оттуда же. */
   function apply(): void {
     kernel.state.sectorAreas = session.doc;
+    applyBounds();
     kernel.renderer.requestRender();
     refresh();
     options.onSessionChange?.();
@@ -819,7 +863,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     const gridSnapActive = session.snapMode === 'grid' && draft.points.length >= 2;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.lineWidth = Math.max(1.2, session.brushWidthPx / 2);
+    // Предпросмотр рисуется ровно той толщиной, которая попадёт в документ:
+    // раньше он был вдвое тоньше, и «нарисованное» не совпадало с записанным.
+    ctx.lineWidth = Math.max(1.2, session.brushWidthPx);
     ctx.setLineDash([7, 5]);
     ctx.strokeStyle = gridSnapActive ? 'rgba(255, 226, 231, .42)' : 'rgba(255, 226, 231, .92)';
     ctx.beginPath();
@@ -841,7 +887,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
         if (screen !== null) snappedScreen.push(screen);
       }
       if (snappedScreen.length >= 2) {
-        ctx.lineWidth = Math.max(1.8, session.brushWidthPx / 2 + 0.6);
+        ctx.lineWidth = Math.max(1.8, session.brushWidthPx);
         ctx.strokeStyle = 'rgba(138, 215, 194, .96)';
         ctx.beginPath();
         ctx.moveTo(snappedScreen[0]!.x, snappedScreen[0]!.y);
@@ -972,7 +1018,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
 
   function activeAreaBarHtml(): string {
     const active = selected();
-    const label = active === null
+    const label = active !== null && active.boundary !== undefined
+      ? 'Выбран объект границ <strong>' + escapeHtml(active.name) + '</strong>: его контур правится «Правкой якорями» или на экране «Линии»; новый штрих создаст новую область'
+      : active === null
       ? 'Активная область: <strong>нет</strong> (первый штрих создаст новую)'
       : 'Активная область: <strong>' + escapeHtml(active.name) + '</strong> · штрихов: '
         + String(active.strokes?.length ?? 0);
@@ -1045,9 +1093,16 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '  <div class="admin-editor-nav-group">',
       '    <p class="admin-editor-nav-title">Системы</p>',
       '    <details class="admin-editor-category admin-editor-module-menu"><summary>Модули по категориям</summary><div class="admin-editor-planes">' + planes + '</div></details>',
+      // Слот верхнего тулбара сразу после «Модулей по категориям»; не в заголовке дока.
+      '    <button type="button" class="property-requests-open admin-editor-requests-open" id="propertyRequestsOpen" aria-haspopup="dialog" title="Мои заявки на свойства точек">Мои заявки</button>',
       '  </div>',
       '</nav>',
     ].join('');
+  }
+
+  /** Сообщение редактора: экраны ввода показывают его там же, где идёт работа. */
+  function noticeHtml(): string {
+    return notice === null ? '' : '<p class="admin-editor-hint" role="status" data-editor-notice>' + escapeHtml(notice) + '</p>';
   }
 
   function drawScreenHtml(): string {
@@ -1067,7 +1122,13 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '    <label class="admin-editor-field">Кисть, px <input type="number" min="1" max="40" step="1" value="' + session.brushWidthPx + '" data-action="width"></label>',
       snapDetailsHtml(),
       '  </div>',
+      '  <label class="admin-editor-field admin-editor-field-inline" data-merge-toggle title="Новые замкнутые фигуры сливаются между собой в один контур без внутренних линий; нарисованное без переключателя не меняется">'
+        + '<input type="checkbox" data-action="merge-strokes"' + (session.mergeStrokes === true ? ' checked' : '') + '> Формировать границы по новым изменениям</label>',
+      session.mergeStrokes === true
+        ? '  <p class="admin-editor-hint" data-merge-hint>Слияние включено: новые замкнутые фигуры сливаются в один контур с фигурами активной области, нарисованными так же — с включённым переключателем; внутренние линии и пустоты между ними убираются. Фигуры, нарисованные без переключателя, и открытые линии не меняются. Выключите, чтобы рисовать штрих за штрихом.</p>'
+        : '',
       activeAreaBarHtml(),
+      noticeHtml(),
       '  <p class="admin-editor-hint">ЛКМ — штрих в активную область. ПКМ и колесо — карте. <kbd>F</kbd> — закрасить выбранную, <kbd>Enter</kbd> — завершить вершины, <kbd>Esc</kbd> — прервать или закрыть справку, <kbd>Ctrl</kbd>+<kbd>Z</kbd> — отменить.</p>',
       previewOn
         ? '  <p class="admin-editor-hint">Сравнение с моментом открытия редактора: пунктир — исходный контур, голубой — текущий контур существующей области, зелёный — новая область, красный — удалённая. Цвета заливки и свойства отдельно не сравниваются; данные не меняются.</p>'
@@ -1121,43 +1182,56 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
    * неизвестного результата идёт с тем же ID и не создаёт дубль.
    */
   async function submitPointRequest(): Promise<void> {
-    if (pointSession === null || pointSubmitState === 'sending') return;
-    pointSubmitState = 'sending';
-    pointSubmitOutcome = null;
-    pointNotice = null;
-    updatePointSummary();
+    if (pointSession === null || pointSubmitState === 'sending' || !pointReview?.confirmed) return;
+    pointSubmitState = 'sending'; pointSubmitOutcome = null; pointNotice = null; updatePointSummary();
     try {
-      const requestId = pointSubmission?.requestId ?? newRequestId(Date.now(), (count = 32) => crypto.getRandomValues(new Uint8Array(count)));
-      const review = await preparePropertyPacket(pointSession, pointFactions(), requestId);
-      if (review === null || review.status !== 'ready') {
-        pointNotice = review?.errors[0] ?? 'Заявка не готова: проверьте правки.';
-        pointSubmission = null;
-        return;
+      const sessionAtStart = pointSession;
+      const requestId = pointSubmission?.requestId ?? newRequestId(Date.now(), () => crypto.getRandomValues(new Uint8Array(32)));
+      const threadId = pointSubmission?.threadId ?? pointThread?.threadId ?? requestId;
+      const review = await preparePropertyPacket(sessionAtStart, pointFactions(), requestId, threadId);
+      if (review === null || review.status !== 'ready' || review.draft === null) {
+        pointNotice = review?.errors[0] ?? 'Заявка не готова: проверьте правки.'; pointSubmission = null; return;
       }
-      // Неизменность содержимого между подготовкой и отправкой: подпись та же.
       if (pointSubmission !== null && pointSubmission.snapshot !== review.draftSnapshot) {
-        pointNotice = 'Содержимое изменилось во время подготовки: проверьте предпросмотр заново.';
-        pointSubmission = null;
+        pointNotice = 'Содержимое изменилось: проверьте заявку заново.'; pointSubmission = null; pointReview.confirmed = false; return;
+      }
+      const env = { gatewayUrl: readGatewayUrl(document.querySelector('meta[name="issue-gateway"]')), origin: location.origin };
+      const prepared = await preparePropertySubmission(review.draft, env);
+      if (pointSession !== sessionAtStart || pointReview === null || pointReview.preview.draftSnapshot !== review.draftSnapshot) {
+        pointNotice = 'Содержимое изменилось во время подготовки: проверьте заявку заново.'; pointSubmission = null; return;
+      }
+      if (prepared.status !== 'prepared') {
+        pointNotice = prepared.status === 'unauthorized' ? SUBMIT_MESSAGES.unauthorized :
+          prepared.status === 'disabled' ? SUBMIT_MESSAGES.disabled : prepared.status === 'closed' ? SUBMIT_MESSAGES.closed :
+          prepared.status === 'limit' ? SUBMIT_MESSAGES.limit : SUBMIT_MESSAGES.invalid;
+        pointSubmitOutcome = { status: prepared.status };
         return;
       }
-      pointSubmission = { requestId, title: review.title, body: review.body, snapshot: review.draftSnapshot, fromPreview: true };
-      const gatewayUrl = readGatewayUrl(document.querySelector('meta[name="issue-gateway"]'));
-      const outcome = await submitPropertyPacket({ title: review.title, body: review.body, requestId }, {
-        gatewayUrl,
-        origin: location.origin,
-      });
-      pointSubmitOutcome = outcome;
-      pointNotice = SUBMIT_MESSAGES[outcome.status];
-      // Успех создания не применяет правку: сессия остаётся как есть. ID
-      // сохраняется намеренно — повторный клик вернёт ту же Issue, а не создаст новую.
-      void outcome;
+      // Сервер добавил автора и время. Повторно показываем именно этот текст,
+      // подтверждение локального предпросмотра не переносится автоматически.
+      pointReview = { preview: { status: 'preview_only', title: prepared.title, body: prepared.body,
+        warnings: ['Проверьте автора, время и приватность. Это точный текст будущей заявки.'], draftSnapshot: review.draftSnapshot },
+        acknowledged: false, confirmed: false };
+      pointSubmission = { requestId: prepared.requestId, threadId: prepared.threadId, fingerprint: prepared.fingerprint, snapshot: review.draftSnapshot };
+      pointNotice = 'Текст заявки подготовлен сервером. Проверьте его и подтвердите просмотр ещё раз.';
     } catch {
-      pointSubmitOutcome = { status: 'unavailable' };
-      pointNotice = SUBMIT_MESSAGES.unavailable;
-    } finally {
-      pointSubmitState = 'idle';
-      updatePointSummary();
+      pointSubmitOutcome = { status: 'unavailable' }; pointNotice = SUBMIT_MESSAGES.unavailable;
+    } finally { pointSubmitState = 'idle'; updatePointSummary(); }
+  }
+
+  async function sendConfirmedPointRequest(): Promise<void> {
+    if (pointSubmission === null || !pointReview?.confirmed || pointSubmitState === 'sending' || pointSession === null) return;
+    const currentDraft = pointDraft(pointSession).draft;
+    if (currentDraft === null || JSON.stringify(currentDraft) !== pointSubmission.snapshot) {
+      pointNotice = 'Содержимое изменилось: проверьте заявку заново.'; pointSubmission = null; pointReview = null; updatePointSummary(); return;
     }
+    pointSubmitState = 'sending'; updatePointSummary();
+    try {
+      const outcome = await submitPropertyPacket(pointSubmission, { gatewayUrl: readGatewayUrl(document.querySelector('meta[name="issue-gateway"]')), origin: location.origin });
+      pointSubmitOutcome = outcome; pointNotice = SUBMIT_MESSAGES[outcome.status];
+      if (outcome.status === 'created' || outcome.status === 'existing') pointThread = { threadId: pointSubmission.threadId, ...(outcome.number === undefined ? {} : { number: outcome.number }) };
+    } catch { pointSubmitOutcome = { status: 'unavailable' }; pointNotice = SUBMIT_MESSAGES.unavailable; }
+    finally { pointSubmitState = 'idle'; updatePointSummary(); }
   }
 
   function pointReviewHtml(): string {
@@ -1167,21 +1241,22 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       + '<p><strong>Заголовок:</strong> ' + escapeHtml(preview.title) + '</p>'
       + '<ul>' + preview.warnings.map((warning) => '<li>' + escapeHtml(warning) + '</li>').join('') + '</ul>'
       + '<label class="admin-editor-property-field"><span>Содержимое</span><pre class="admin-editor-point-preview">' + escapeHtml(preview.body) + '</pre></label>'
-      + '<label><input type="checkbox" data-action="point-review-ack"' + (acknowledged ? ' checked' : '') + '> Я проверил содержимое и понимаю, что будущая Issue будет публичной.</label>'
+      + '<label><input type="checkbox" data-action="point-review-ack"' + (acknowledged ? ' checked' : '') + '> Я проверил содержимое; заявка доступна только мне на сайте и владельцу организации.</label>'
       + '<div><button type="button" data-action="point-review-confirm"' + (acknowledged ? '' : ' disabled') + '>Подтвердить просмотр</button></div>'
       + (confirmed ? '<p role="status">Просмотр подтверждён локально. Отправка — отдельное действие ниже.</p>' : '')
       + '<h3>Отправка</h3>'
-      + '<p>Отправка создаёт публичную заявку в GitHub от вашего имени. Она <strong>не</strong> применяет правку и не обновляет сайт: это отдельные шаги, и их результат проверяется отдельно.</p>'
+      + '<p>Заявку создаёт бот в закрытом репозитории; ваш номер и логин GitHub будут указаны внутри. Она <strong>не</strong> применяет правку и не обновляет сайт: это отдельные шаги, и их результат проверяется отдельно.</p>'
       + (pointSubmission === null
         ? ''
         : '<p>Идентификатор заявки: <code>' + escapeHtml(pointSubmission.requestId) + '</code> — повтор с ним же не создаёт вторую Issue; новая правка создаёт новый идентификатор.</p>')
-      + '<div><button type="button" data-action="point-submit"'
+      + (pointThread === null ? '' : '<p>Следующая правка будет новой версией нити ' + (pointThread.number === undefined ? '<code>' + escapeHtml(pointThread.threadId) + '</code>' : '#' + pointThread.number) + '. <button type="button" data-action="point-new-thread">Начать новую нить</button></p>')
+      + '<div><button type="button" data-action="' + (pointSubmission === null ? 'point-submit' : 'point-send-confirmed') + '"'
       + (confirmed && pointSubmitState !== 'sending' ? '' : ' disabled') + '>'
-      + (pointSubmitState === 'sending' ? 'Отправка…' : 'Отправить заявку в GitHub') + '</button></div>'
+      + (pointSubmitState === 'sending' ? 'Отправка…' : pointSubmission === null ? 'Подготовить текст на сервере' : 'Отправить заявку в GitHub') + '</button></div>'
       + (pointSubmitOutcome === null ? '' : '<p role="status">' + escapeHtml(SUBMIT_MESSAGES[pointSubmitOutcome.status])
-        + (pointSubmitOutcome.status === 'created' || pointSubmitOutcome.status === 'existing'
-          ? ' <a href="' + escapeHtml(pointSubmitOutcome.url) + '" rel="noopener noreferrer" target="_blank">Issue #' + pointSubmitOutcome.number + '</a>'
-          : '') + '</p>')
+        + (pointSubmitOutcome.number === undefined ? '' : ' Номер нити: #' + pointSubmitOutcome.number + ' (ссылка только для владельца).') + '</p>'
+        + (pointSubmitOutcome.status === 'unauthorized' && readGatewayUrl(document.querySelector('meta[name="issue-gateway"]')) !== null
+          ? '<p><a href="' + escapeHtml(readGatewayUrl(document.querySelector('meta[name="issue-gateway"]')) + '/auth/start?return=admin') + '" data-action="point-login">Войти через GitHub</a></p>' : ''))
       + '</section>';
   }
   function pointChangeSummaryHtml(current: PropertySession): string {
@@ -1208,10 +1283,10 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     if (previewButton !== null) previewButton.disabled = pointDraft(pointSession).draft === null;
     const review = panel.querySelector('[data-point-review]');
     if (review !== null) review.innerHTML = pointReviewHtml();
-    const submitButton = panel.querySelector<HTMLButtonElement>('[data-action="point-submit"]');
+    const submitButton = panel.querySelector<HTMLButtonElement>('[data-action="point-submit"], [data-action="point-send-confirmed"]');
     if (submitButton !== null) {
       submitButton.disabled = pointReview === null || !pointReview.confirmed || pointSubmitState === 'sending';
-      submitButton.textContent = pointSubmitState === 'sending' ? 'Отправка…' : 'Отправить заявку в GitHub';
+      submitButton.textContent = pointSubmitState === 'sending' ? 'Отправка…' : pointSubmission === null ? 'Подготовить текст на сервере' : 'Отправить заявку в GitHub';
     }
   }
 
@@ -1297,7 +1372,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
   }
 
   function propertiesHtml(): string {
-    return areaEditorHtml();
+    return noticeHtml() + areaEditorHtml();
   }
 
   function relationItemHtml(relation: ModuleRelation, direction: 'in' | 'out'): string {
@@ -1395,6 +1470,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
    * владельца новая область начинает нейтральной, пока не выбрана фракция.
    */
   function factionHtml(): string {
+    if (session.mode === 'neutral') {
+      return '<p class="admin-editor-hint" data-neutral-layer>Нейтральный слой: фракция не применяется, фигуры получают нейтральный цвет.</p>';
+    }
     const names = factionNames();
     if (names.length === 0) {
       return '<p class="admin-editor-hint">Палитра фракций недоступна: новая область получит нейтральный цвет.</p>';
@@ -1456,6 +1534,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '<button type="button" data-action="create-area">+ Создать новую область</button>',
       '</div>',
       '<label class="admin-editor-field">Область <select data-action="select">' + options + '</select></label>',
+      boundaryLabel(area) === null ? '' : '<p class="admin-editor-hint" data-boundary-kind="' + escapeHtml(area.boundary?.kind ?? '') + '">Объект границ сектора: ' + escapeHtml(boundaryLabel(area) ?? '') + '. Контур правится «Правкой якорями» или на экране «Линии»; изменения сразу видны на карте и сохраняются вместе с областями.</p>',
       parentFieldHtml(area),
       '<label class="admin-editor-field">Название <input type="text" value="' + escapeHtml(area.name) + '" data-field="name"></label>',
       '<div class="admin-editor-row">',
@@ -1529,7 +1608,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '<input id="areasImportInput" type="file" accept="application/json,.json" data-action="areas-import"',
       ' aria-label="Загрузить выгруженный ранее JSON областей" />',
       '</label>',
-      notice === null ? '' : '<p class="admin-editor-hint">' + escapeHtml(notice) + '</p>',
+      noticeHtml(),
     ].join('');
   }
 
@@ -1551,7 +1630,63 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
   // Высота строки меняется при переносе категорий, масштабе и сворачивании.
   // Один измеренный отступ используется Toolbox, доком и карточкой системы.
   let navigationObserver: ResizeObserver | null = null;
+  /**
+   * Общие вертикали оболочки — внешние кромки крайних блоков шапки.
+   *
+   * Владелец разметил на скриншоте линии выравнивания: они проходят по внешним
+   * краям блока с кнопкой каталога слева и блока с эмблемой справа, а не по
+   * кромке самой `.topbar` (у той сверху ещё 22px собственного поля). Панели,
+   * полоса инструментов, док и рейл встают ровно по этим вертикалям.
+   *
+   * Если блок шапки спрятан или пуст (узкий экран), отступ считается от кромки
+   * `.topbar` плюс его собственные поля — цифра получается та же.
+   */
+  function syncShellEdges(): void {
+    if (panel === null || stage === null || stage === undefined || typeof stage.getBoundingClientRect !== 'function') return;
+    if (typeof document === 'undefined') return;
+    const topbar = document.querySelector<HTMLElement>('.topbar');
+    if (!topbar || typeof topbar.getBoundingClientRect !== 'function') return;
+    const stageRect = stage.getBoundingClientRect();
+    const headerRect = topbar.getBoundingClientRect();
+    const headerStyle = typeof getComputedStyle === 'function' ? getComputedStyle(topbar) : null;
+    const pad = (value: string | undefined): number => {
+      const parsed = Number.parseFloat(value ?? '');
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const padLeft = pad(headerStyle?.paddingLeft);
+    const padRight = pad(headerStyle?.paddingRight);
+    const padBottom = pad(headerStyle?.paddingBottom);
+    const borderBottom = pad(headerStyle?.borderBottomWidth);
+    const leftBlock = document.querySelector<HTMLElement>('.topbar-left');
+    const rightBlock = document.querySelector<HTMLElement>('.topbar-right');
+    const leftBlockRect = leftBlock !== null && typeof leftBlock.getBoundingClientRect === 'function'
+      ? leftBlock.getBoundingClientRect()
+      : null;
+    const rightBlockRect = rightBlock !== null && typeof rightBlock.getBoundingClientRect === 'function'
+      ? rightBlock.getBoundingClientRect()
+      : null;
+    const leftAnchor = leftBlockRect !== null && leftBlockRect.width > 0
+      ? leftBlockRect.left
+      : headerRect.left + padLeft;
+    const rightAnchor = rightBlockRect !== null && rightBlockRect.width > 0
+      ? rightBlockRect.right
+      : headerRect.right - padRight;
+    const left = Math.max(8, Math.round(leftAnchor - stageRect.left));
+    const right = Math.max(8, Math.round(stageRect.right - rightAnchor));
+    // Панель позиционируется внутри `.map-stage`, поэтому зазор считается в её
+    // координатах: от внутреннего низа шапки (без нижнего поля и рамки) плюс
+    // общий зазор 8px. На телефоне полоса шапки и сцена начинаются с одного
+    // 68px, и формула даёт те же 8px.
+    const top = Math.max(
+      8,
+      Math.round(headerRect.bottom - padBottom - borderBottom - stageRect.top + 8),
+    );
+    panel.style?.setProperty?.('--shell-left', `${left}px`);
+    panel.style?.setProperty?.('--shell-right', `${right}px`);
+    panel.style?.setProperty?.('--shell-inset-top', `${top}px`);
+  }
   function syncNavigationHeight(): void {
+    syncShellEdges();
     const nav = panel?.querySelector<HTMLElement>('.admin-editor-nav');
     if (!nav || typeof nav.getBoundingClientRect !== 'function') return;
     const height = Math.ceil(nav.getBoundingClientRect().height);
@@ -1615,6 +1750,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       navigationObserver.disconnect();
       const nav = panel.querySelector('.admin-editor-nav');
       if (nav) navigationObserver.observe(nav);
+      if (stage !== null && stage !== undefined) navigationObserver.observe(stage);
     }
     if (previewOn) {
       lastViewKey = '';
@@ -1780,27 +1916,35 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     toolState = finished.state;
     closeStroke();
     const check = validateDraft(finished.draft);
+    const strayNote = strayed ? ' Часть жеста вышла за карту сектора: такие точки прижаты к её краю.' : '';
+    strayed = false;
     if (!check.ok || finished.draft === null) {
-      notice = check.reason ?? 'Фигура не создана.';
+      notice = (check.reason ?? 'Фигура не создана.') + strayNote;
       refresh();
       return;
     }
     const draft: ShapeDraft = finished.draft;
-    const active = selected();
+    const active = strokeTarget();
     const areaId = nextId();
     const strokeId = 'stroke-' + String(session.sequence);
     const stateId = active === null ? ('state-' + areaId) : ('state-' + active.id + '-1');
-    notice = null;
+    notice = strayNote === '' ? null : 'Фигура создана.' + strayNote;
     try {
       // Пустая или новая область сразу получает состояние текущего режима,
       // чтобы завершённый штрих был виден на карте одной командой истории.
-      commit(snapAndRecordStroke(
-        session,
+      // Выбран объект границ — штрих в него не пишется: команда получает
+      // сессию без активной области и создаёт новую.
+      const target = active === null && session.selection !== null ? { ...session, selection: null } : session;
+      const next = snapAndRecordStroke(
+        target,
         {
           stroke: {
             id: strokeId,
             points: draft.points,
             closed: draft.closed,
+            // Толщина уходит вместе со штрихом: без неё поле «Кисть, px»
+            // действовало бы только на предпросмотр.
+            width: session.brushWidthPx,
           },
           areaIdIfNew: areaId,
           areaNameIfNew: TOOL_TITLES[draft.tool] + ' ' + String(session.doc.areas.length + 1),
@@ -1808,7 +1952,13 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
         },
         currentViewport(),
         currentCamera(),
-      ));
+      );
+      // Слияние контуров видно сразу: сообщение повторяет запись журнала.
+      const last = next.doc.events[next.doc.events.length - 1];
+      if (next.doc.events.length > session.doc.events.length && last !== undefined && last.kind === 'stroke' && (last.note ?? '').includes(' слит ')) {
+        notice = (last.note ?? '') + '.' + strayNote;
+      }
+      commit(next);
     } catch (error) {
       notice = 'Фигура не создана: ' + (error instanceof Error ? error.message : 'неизвестная ошибка') + '.';
       refresh();
@@ -1863,7 +2013,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     }
     const palette = factionPalette();
     // Нейтральная по умолчанию: фракция не выбрана или её нет в палитре данных.
-    const chosen = faction !== null && (palette?.has(faction) ?? false) ? faction : null;
+    // Нейтральный слой фракцию не применяет вовсе.
+    const neutralLayer = session.mode === 'neutral';
+    const chosen = !neutralLayer && faction !== null && (palette?.has(faction) ?? false) ? faction : null;
     // Состояние того же режима заменяется, а не копится: иначе в одном режиме
     // оказалось бы несколько состояний и проверка документа это отмечала бы.
     const existing = area.states.find((item) => item.mode === session.mode);
@@ -1872,7 +2024,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     const state: AreaState = chosen === null
       ? base
       : { ...base, factionMode: 'single', factionIds: [chosen] };
-    notice = chosen === null
+    notice = neutralLayer
+      ? 'Нейтральный слой: фигура залита нейтральным состоянием, фракция не применяется.'
+      : chosen === null
       ? 'Фигура залита нейтральным состоянием.'
       : 'Фигура залита фракцией «' + chosen + '».';
     commit(fillShapeAsState(session, { areaId: area.id, state }));
@@ -2101,8 +2255,18 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       case 'help': openHelp(); break;
       case 'help-close': closeHelp(); break;
       case 'collapse': setCollapsed(true); break;
-      case 'expand': setCollapsed(false); break;
+      // Правый рейл — самостоятельный вход в граф. Он не должен возвращать
+      // последнюю левую панель свойств: иначе после переноса панелей док
+      // «не открывается» и модули со связями не показываются.
+      case 'expand': setScreen('dependencies'); break;
       case 'toggle-enable': setEnabled(input.checked); break;
+      // Переключатель слияния — состояние интерфейса, как привязка: в журнал не пишется.
+      case 'merge-strokes':
+        notice = input.checked
+          ? 'Слияние контуров включено: новые замкнутые фигуры сливаются между собой; нарисованное раньше без переключателя не меняется.'
+          : 'Слияние контуров выключено: фигуры добавляются штрих за штрихом.';
+        commit(setMergeStrokes(session, input.checked));
+        break;
       case 'mode':
       case 'snap':
       case 'width':
@@ -2147,9 +2311,11 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       }
       case 'module-run': runModuleAction(control.getAttribute('data-run') ?? ''); break;
       case 'point-submit': { void submitPointRequest(); break; }
+      case 'point-send-confirmed': { void sendConfirmedPointRequest(); break; }
+      case 'point-new-thread': { pointThread = null; pointSubmission = null; pointReview = null; pointSubmitOutcome = null; pointNotice = 'Следующая заявка начнёт новую нить.'; updatePointSummary(); break; }
       case 'point-preview': {
         if (pointSession !== null) {
-          const preview = preparePropertyIssuePreview(pointSession, pointFactions());
+          const preview = preparePropertyLocalPreview(pointSession, pointFactions());
           if (preview !== null) {
             pointReview = { preview, acknowledged: false, confirmed: false };
             pointSubmitOutcome = null;
@@ -2162,13 +2328,8 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       }
       case 'point-review-confirm': {
         if (pointReview !== null && pointReview.acknowledged && pointSession !== null) {
-          const current = preparePropertyIssuePreview(pointSession, pointFactions());
-          if (current !== null && current.draftSnapshot === pointReview.preview.draftSnapshot) {
-            pointReview.confirmed = true;
-          } else {
-            pointReview = null;
-            pointNotice = 'Содержимое изменилось: проверьте предпросмотр заново.';
-          }
+          const current = preparePropertyLocalPreview(pointSession, pointFactions());
+          if (current !== null && current.draftSnapshot === pointReview.preview.draftSnapshot) pointReview.confirmed = true;
           updatePointSummary();
         }
         break;
@@ -2247,6 +2408,11 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     return [world.x, world.y];
   }
 
+  /** Точка вне карты: `clampPoint` прижмёт её к краю, и фигура может выродиться. */
+  function outsideMap(point: AreaPoint): boolean {
+    return point[0] < 0 || point[1] < 0 || point[0] > SECTOR_AREAS_MAP_SIZE || point[1] > SECTOR_AREAS_MAP_SIZE;
+  }
+
   /** Шаг прореживания в мировых единицах: порог задан в пикселях экрана. */
   function minStepWorld(): number {
     return MIN_STEP_PX / registryContext().scale;
@@ -2265,6 +2431,8 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     // Кликовым инструментам нужен `dblclick`: `preventDefault` на `pointerdown`
     // отменяет совместимые события мыши, и двойной клик дошёл бы мёртвым.
     if (!byVertices) event.preventDefault();
+    if (!drawing) strayed = false;
+    strayed = strayed || outsideMap(point);
     toolState = byVertices ? addVertex(toolState, point) : beginDrag(toolState, point);
     drawing = true;
     // Захват указателя нужен только перетаскиванию: клики ставят вершины по
@@ -2286,6 +2454,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     event.stopPropagation();
     const point = pointAt(event);
     if (point === null) return;
+    if (toolState.phase === 'drag') strayed = strayed || outsideMap(point);
     if (toolState.phase !== 'drag') {
       // Вершины уже поставлены: курсор тянет «резиновую нить» до следующей.
       toolState = moveCursor(toolState, point);
@@ -2464,6 +2633,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
           mode: session.mode,
           snapMode: session.snapMode,
           brushWidthPx: session.brushWidthPx,
+          mergeStrokes: session.mergeStrokes === true,
           past: [...session.past, session.doc],
           pastSelections: [...(session.pastSelections ?? session.past.map(() => null)), session.selection],
           future: [],
@@ -2539,6 +2709,9 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     destroy(): void {
       navigationObserver?.disconnect();
       panel?.style?.removeProperty?.('--shell-top');
+      panel?.style?.removeProperty?.('--shell-inset-top');
+      panel?.style?.removeProperty?.('--shell-left');
+      panel?.style?.removeProperty?.('--shell-right');
       stage?.style?.removeProperty?.('--admin-content-top');
       for (const item of listeners) item.target.removeEventListener(item.type, item.handler, item.capture);
       listeners.length = 0;

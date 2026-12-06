@@ -36,7 +36,7 @@
 | [`sector-areas-border-world`](modules/border-world.md) | Корхал, Коло, полосы | полосы пограничья, расстояние до центра | только просмотр |
 | [`sector-areas-journal`](modules/journal.md) | документ целиком | записи журнала и вес набора | рабочий |
 | [`sector-areas-render`](modules/render.md) | документ, LOD, цвета, градиент, форс | список `AreaPaint`, площадь области | рабочий |
-| [`sector-bounds`](modules/sector-bounds.md) | `data/sector-bounds.json` | полигоны уровней, сглаживание | только просмотр |
+| [`sector-bounds`](modules/sector-bounds.md) | объекты границ `data/sector-areas.json` (через `sector-areas-bounds.ts`) | полигоны уровней, сглаживание | только просмотр |
 | [`sector-bounds-edit`](modules/bounds-edit.md) | контур, участок, клики | сессию правки, ядро, 5 якорей, локальную деформацию, журнал, экспорт и импорт | рабочий |
 | [`sector-areas-hierarchy`](modules/hierarchy.md) | документ областей, клики, сессия редактора | якоря 6/2+4, группы, сочетания пар, автолинию, запрет пересечения, пересмотр | рабочий |
 | [`nebula-model`](modules/nebula-model.md) | контур границ, параметры пятна | модель туманности для отрисовки | только просмотр |

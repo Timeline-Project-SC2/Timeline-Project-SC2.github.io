@@ -1,6 +1,6 @@
 /* Аудит геометрии правки линий границ сектора (карточка SEC-VISUAL-EDIT, B1/S1–S4).
  *
- * Прогоняет **все рёбра всех контуров** `data/sector-bounds.json` через модель
+ * Прогоняет **все рёбра всех контуров** границ (из `data/sector-areas.json`) через модель
  * правки и печатает измерения, на которые опираются тесты и документация:
  *
  * - доля участка от нарисованной линии между структурными вершинами, ширина
@@ -21,7 +21,10 @@ const ROOT = new URL('..', import.meta.url);
 const model = await import(process.env.BOUNDS_AUDIT_MODEL ?? new URL('src/atlas/sector-bounds-edit.ts', ROOT));
 const { parseBounds, smoothPolyline } = await import(new URL('src/atlas/sector-bounds.ts', ROOT));
 
-const bounds = parseBounds(await readFile(new URL('data/sector-bounds.json', ROOT), 'utf8'));
+const { boundsFromAreas } = await import(new URL('src/atlas/sector-areas-bounds.ts', ROOT));
+const { parseSectorAreas } = await import(new URL('src/atlas/sector-areas-contract.ts', ROOT));
+// Границы сектора живут в документе областей (решение sector-bounds-in-areas).
+const bounds = boundsFromAreas(parseSectorAreas(await readFile(new URL('data/sector-areas.json', ROOT), 'utf8')));
 
 /* --------------------------------------------------------------- метрики */
 
