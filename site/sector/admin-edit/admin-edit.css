@@ -1048,9 +1048,14 @@
 #adminEditorPanel .admin-editor-module .admin-editor-status,
 #adminEditorPanel .admin-editor-isolated-tag { display: none; }
 #adminEditorPanel .admin-editor-nav-item { white-space: nowrap; padding: 6px 10px; }
+/* Полоса инструментов ограничена текущими кнопками: высота по содержимому —
+   панель заканчивается после последней кнопки. Новые кнопки-формы-функции
+   продолжают её вниз без правки раскладки; потолок — остаток экрана,
+   избыток прокручивается. */
 #adminEditorPanel .admin-editor-toolbox {
-  position: absolute; top: var(--shell-top); left: 0; bottom: 0;
+  position: absolute; top: var(--shell-top); left: 0; bottom: auto;
   width: 100px; padding: 8px; box-sizing: border-box; overflow: auto;
+  max-height: calc(100% - var(--shell-top) - 8px);
 }
 #adminEditorPanel .admin-editor-toolbox > p { display: none; }
 #adminEditorPanel .admin-editor-toolbox .admin-editor-tools { display: grid; }
@@ -1087,7 +1092,7 @@
   #adminEditorPanel .admin-editor-nav-list { overflow-x: auto; }
   #adminEditorPanel .admin-editor-nav { grid-template-columns: 1fr; }
   #adminEditorPanel .admin-editor-toggles { display: none; }
-  #adminEditorPanel .admin-editor-toolbox { top: auto; right: 0; bottom: 0; width: auto; height: 88px; }
+  #adminEditorPanel .admin-editor-toolbox { top: auto; right: 0; bottom: 0; width: auto; height: 88px; max-height: none; }
   #adminEditorPanel .admin-editor-toolbox .admin-editor-tools { display: flex; }
   #adminEditorPanel .admin-editor-toolbox button { flex: 1 0 60px; }
   #adminEditorPanel:not(.is-collapsed) .admin-editor-heading { top: 0; z-index: 8; }
@@ -1155,7 +1160,7 @@ html.admin-editor-authorized body .toast.admin-access-notice { color: var(--text
   #adminEditorPanel .admin-editor-categories { display: grid; width: 100%; }
   #adminEditorPanel .admin-editor-category { width: 100%; }
   #adminEditorPanel .admin-editor-category > :is(ul, .admin-editor-planes) { position: static; width: 100%; max-width: none; max-height: none; }
-  #adminEditorPanel .admin-editor-toolbox { width: auto; height: 72px; }
+  #adminEditorPanel .admin-editor-toolbox { width: auto; height: 72px; max-height: none; }
   #adminEditorPanel .admin-editor-toolbox button { flex: 1 0 44px; }
   #adminEditorPanel.is-navigation-collapsed .admin-editor-categories { display: none; }
 }

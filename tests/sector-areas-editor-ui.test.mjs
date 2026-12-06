@@ -1339,6 +1339,11 @@ test('док не прыгает по экранам: сторона одна н
   assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-graph-pane\s*\{[^}]*minmax\(var\(--graph-min-height\), 1fr\)/);
   assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-graph-svg\s*\{[^}]*height: 100%[^}]*min-height: var\(--graph-min-height\)/);
   assert.match(css, /--toolbox-width: 67px/);
+  // Полоса инструментов ограничена текущими кнопками: высота по содержимому,
+  // новые кнопки-формы-функции продолжают её вниз без правки раскладки,
+  // а потолок — остаток экрана с прокруткой.
+  assert.match(css, /#adminEditorPanel \.admin-editor-toolbox \{[^}]*bottom: auto/);
+  assert.match(css, /#adminEditorPanel \.admin-editor-toolbox \{[^}]*max-height: calc\(100% - var\(--shell-top\) - 8px\)/);
   // Кнопка стороны в заголовке и сохранение выбора.
   const shell = read('tools/vite/atlas-shell.ts');
   assert.match(shell, /data-action="dock-side"/);
