@@ -12,10 +12,278 @@ import type {
 import { levelForWidth, levelSpec, visibleWidthLyForLevel } from './level-ladder.ts';
 import { addressOf, formatAddress } from './sector-address.ts';
 import { formatDistanceLy, unitsToLy } from './sector-units.ts';
+import { PROPERTY_FIELDS, createPropertySession, editProperty, propertyChanges, redoProperty, undoProperty } from './sector-property-session.ts';
+import type { PropertySession } from './sector-property-session.ts';
+import { preparePropertyDraft, restorePropertyDraft } from './sector-property-draft.ts';
+import { preparePropertyLocalPreview } from './sector-property-issue-preview.ts';
+import type { PropertyLocalPreview } from './sector-property-issue-preview.ts';
+import { newRequestId, preparePropertyPacket } from './sector-property-packet.ts';
+import { SUBMIT_MESSAGES, preparePropertySubmission, readGatewayUrl, submitPropertyPacket } from './sector-property-submit.ts';
+import type { SubmitOutcome } from './sector-property-submit.ts';
+import type { PropertyDataset, PropertyField } from './sector-property-overlay.ts';
 
 export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
   const state = kernel.state;
   const el = kernel.el;
+
+  /* ------------------------------------------------- правка в карточке (админ) */
+  /* В админской копии (`[data-admin-editor]` есть в DOM) карточка справа —
+   * единственное место правки свойств точек: название, тип, фракция,
+   * описание и ссылка редактируются там же, где они показаны. Отдельного
+   * экрана «Свойства точек» в доке редактора больше нет. На публичном
+   * `/sector/` карточка остаётся только для чтения, а правка идёт через
+   * «Предложить правку» (модалка игрока). Сессии хранятся по объекту, чтобы
+   * переключение между системами не теряло несохранённые правки. */
+
+  const ADMIN_FIELD_LABELS: Record<PropertyField, string> = {
+    name: 'Название', type: 'Тип', faction: 'Фракция', description: 'Описание', source_url: 'Ссылка на источник',
+  };
+  const adminSessions = new Map<string, PropertySession>();
+  let adminReview: { preview: PropertyLocalPreview; acknowledged: boolean; confirmed: boolean } | null = null;
+  let adminSubmission: { requestId: string; threadId: string; fingerprint: string; snapshot: string } | null = null;
+  let adminSubmitState: 'idle' | 'sending' = 'idle';
+  let adminOutcome: SubmitOutcome | null = null;
+  let adminNotice: string | null = null;
+  let adminThread: { threadId: string; number?: number } | null = null;
+
+  function isAdminEdit(): boolean {
+    return kernel.doc.querySelector('[data-admin-editor]') !== null;
+  }
+
+  function adminKey(dataset: PropertyDataset, recordId: string): string {
+    return dataset + ':' + recordId;
+  }
+
+  function adminFactions(): Set<string> {
+    try {
+      return new Set(kernel.data.factionsByName().keys());
+    } catch {
+      return new Set<string>();
+    }
+  }
+
+  function adminSessionFor(dataset: PropertyDataset, recordId: string): PropertySession | null {
+    const key = adminKey(dataset, recordId);
+    const cached = adminSessions.get(key);
+    if (cached) return cached;
+    let snapshots;
+    try {
+      snapshots = kernel.data.propertySnapshots();
+    } catch {
+      return null;
+    }
+    const snapshot = snapshots.find((item) => item.dataset === dataset && item.recordId === recordId);
+    if (!snapshot) return null;
+    let session: PropertySession;
+    try {
+      session = createPropertySession([snapshot], kernel.data.propertyContentRevision());
+    } catch {
+      return null;
+    }
+    adminSessions.set(key, session);
+    return session;
+  }
+
+  function adminCurrentKey(): string | null {
+    if (state.activePlanetId) return adminKey('places', String(state.activePlanetId));
+    if (state.activeSystemId) return adminKey('systems', String(state.activeSystemId));
+    return null;
+  }
+
+  function adminSession(): PropertySession | null {
+    const key = adminCurrentKey();
+    if (key === null) return null;
+    const [dataset, recordId] = key.split(':') as [PropertyDataset, string];
+    return adminSessionFor(dataset, recordId);
+  }
+
+  function setAdminSession(next: PropertySession): void {
+    const key = adminCurrentKey();
+    if (key === null) return;
+    const prev = adminSessions.get(key);
+    if (prev !== next) {
+      adminReview = null;
+      if (adminSubmitState !== 'sending') {
+        adminSubmission = null;
+        adminOutcome = null;
+      }
+    }
+    adminSessions.set(key, next);
+  }
+
+  function adminDraft(session: PropertySession) {
+    return preparePropertyDraft(session, adminFactions());
+  }
+
+  function adminTypeOptions(dataset: PropertyDataset, current: string): string[] {
+    const base = dataset === 'systems'
+      ? ['standard', 'capital', 'unknown']
+      : Object.keys(PLACE_TYPES);
+    const list = [...base];
+    if (current !== '' && !list.includes(current)) list.push(current);
+    return list;
+  }
+
+  function adminTypeLabel(dataset: PropertyDataset, value: string): string {
+    if (value === '') return 'Без типа';
+    if (dataset === 'systems') {
+      const labels: Record<string, string> = { standard: 'Система', capital: 'Столица', unknown: 'Неизвестный тип', unknow: 'Неизвестный тип' };
+      return labels[value] ?? value;
+    }
+    return (PLACE_TYPES[value] || { label: value }).label;
+  }
+
+  function adminFieldHtml(dataset: PropertyDataset, field: PropertyField, value: string): string {
+    const label = escapeHtml(ADMIN_FIELD_LABELS[field]);
+    if (field === 'description') {
+      return '<label class="detail-edit-field"><span>' + label + '</span>'
+        + '<textarea data-admin-field="' + field + '" rows="4">' + escapeHtml(value) + '</textarea></label>';
+    }
+    if (field === 'type') {
+      const options = adminTypeOptions(dataset, value).map((option) => (
+        '<option value="' + escapeHtml(option) + '"' + (option === value ? ' selected' : '') + '>'
+        + escapeHtml(adminTypeLabel(dataset, option)) + '</option>'
+      )).join('');
+      return '<label class="detail-edit-field"><span>' + label + '</span><select data-admin-field="' + field + '">' + options + '</select></label>';
+    }
+    if (field === 'faction') {
+      const names = [...adminFactions()].sort((a, b) => a.localeCompare(b, 'ru'));
+      const list = [...names];
+      if (value !== '' && !list.includes(value)) list.push(value);
+      const options = '<option value=""' + (value === '' ? ' selected' : '') + '>Без фракции</option>'
+        + list.map((name) => '<option value="' + escapeHtml(name) + '"' + (name === value ? ' selected' : '') + '>' + escapeHtml(name) + '</option>').join('');
+      return '<label class="detail-edit-field"><span>' + label + '</span><select data-admin-field="' + field + '">' + options + '</select></label>';
+    }
+    return '<label class="detail-edit-field"><span>' + label + '</span>'
+      + '<input type="text" data-admin-field="' + field + '" value="' + escapeHtml(value) + '"></label>';
+  }
+
+  function adminSummaryHtml(session: PropertySession): string {
+    const changes = propertyChanges(session);
+    const summary = changes.map((change) => '<li>' + escapeHtml(ADMIN_FIELD_LABELS[change.field])
+      + ': <del>' + escapeHtml(change.before || '∅') + '</del> → <ins>' + escapeHtml(change.after || '∅') + '</ins></li>').join('');
+    const { problems } = adminDraft(session);
+    const issues = problems.map((problem) => '<li>' + escapeHtml((problem.severity === 'error' ? 'Ошибка: ' : 'Внимание: ') + ADMIN_FIELD_LABELS[problem.change.field] + ': ' + problem.message) + '</li>').join('');
+    return '<p>Изменений: ' + changes.length + '</p>' + (summary ? '<ul>' + summary + '</ul>' : '')
+      + (issues ? '<ul class="detail-edit-issues" role="status">' + issues + '</ul>' : '')
+      + (adminNotice === null ? '' : '<p role="status">' + escapeHtml(adminNotice) + '</p>');
+  }
+
+  function adminReviewHtml(): string {
+    if (adminReview === null) return '';
+    const { preview, acknowledged, confirmed } = adminReview;
+    return '<section class="detail-edit-review" aria-label="Предпросмотр будущей заявки"><h4>Предпросмотр — не отправлено</h4>'
+      + '<p><strong>Заголовок:</strong> ' + escapeHtml(preview.title) + '</p>'
+      + '<ul>' + preview.warnings.map((warning) => '<li>' + escapeHtml(warning) + '</li>').join('') + '</ul>'
+      + '<label class="detail-edit-field"><span>Содержимое</span><pre class="detail-edit-preview">' + escapeHtml(preview.body) + '</pre></label>'
+      + '<label class="detail-edit-check"><input type="checkbox" data-admin-action="review-ack"' + (acknowledged ? ' checked' : '') + '> Я проверил содержимое; заявка доступна только мне на сайте и владельцу организации.</label>'
+      + '<div class="detail-edit-row"><button type="button" data-admin-action="review-confirm"' + (acknowledged ? '' : ' disabled') + '>Подтвердить просмотр</button></div>'
+      + (confirmed ? '<p role="status">Просмотр подтверждён локально. Отправка — отдельное действие ниже.</p>' : '')
+      + '<h4>Отправка</h4>'
+      + '<p>Заявку создаёт бот в закрытом репозитории; ваш номер и логин GitHub будут указаны внутри. Она <strong>не</strong> применяет правку и не обновляет сайт.</p>'
+      + (adminSubmission === null ? '' : '<p>Идентификатор заявки: <code>' + escapeHtml(adminSubmission.requestId) + '</code> — повтор с ним же не создаёт вторую Issue.</p>')
+      + (adminThread === null ? '' : '<p>Следующая правка будет новой версией нити ' + (adminThread.number === undefined ? '<code>' + escapeHtml(adminThread.threadId) + '</code>' : '#' + adminThread.number) + '. <button type="button" data-admin-action="new-thread">Начать новую нить</button></p>')
+      + '<div class="detail-edit-row"><button type="button" data-admin-action="' + (adminSubmission === null ? 'submit' : 'send-confirmed') + '"'
+      + (confirmed && adminSubmitState !== 'sending' ? '' : ' disabled') + '>'
+      + (adminSubmitState === 'sending' ? 'Отправка…' : adminSubmission === null ? 'Подготовить текст на сервере' : 'Отправить заявку в GitHub') + '</button></div>'
+      + (adminOutcome === null ? '' : '<p role="status">' + escapeHtml(SUBMIT_MESSAGES[adminOutcome.status])
+        + (adminOutcome.number === undefined ? '' : ' Номер нити: #' + adminOutcome.number + ' (ссылка только для владельца).') + '</p>')
+      + '</section>';
+  }
+
+  function adminSectionHtml(session: PropertySession): string {
+    const draftReady = adminDraft(session).draft !== null;
+    return '<div class="detail-edit" data-admin-edit>'
+      + '<div class="detail-section-title"><span>ПРАВКА АДМИНИСТРАТОРА</span><span>локально</span></div>'
+      + '<p class="detail-edit-note">Правки лежат в этом браузере и не опубликованы. Карта и каталог показывают прежние значения до применения заявки.</p>'
+      + '<div class="detail-edit-row">'
+      + '<button type="button" data-admin-action="undo"' + (session.past.length ? '' : ' disabled') + '>Отменить</button>'
+      + '<button type="button" data-admin-action="redo"' + (session.future.length ? '' : ' disabled') + '>Повторить</button></div>'
+      + '<div data-admin-summary>' + adminSummaryHtml(session) + '</div>'
+      + '<div class="detail-edit-row"><button type="button" data-admin-action="preview"' + (draftReady ? '' : ' disabled') + '>Посмотреть будущую заявку</button></div>'
+      + '<div data-admin-review>' + adminReviewHtml() + '</div>'
+      + '<div class="detail-edit-row"><button type="button" data-admin-action="export"' + (draftReady ? '' : ' disabled') + '>Скачать локальный черновик</button></div>'
+      + '<label class="detail-edit-field"><span>Загрузить локальный черновик</span><input type="file" accept="application/json,.json" data-admin-action="import"></label>'
+      + '<p class="detail-edit-note">' + (session.contentRevision === null ? 'Отпечаток входов не подтверждён.' : 'Отпечаток входов сверён; он не подтверждает публикацию или права.') + ' Отправка идёт через шлюз после проверки содержимого.</p>'
+      + '</div>';
+  }
+
+  function updateAdminSummary(): void {
+    const session = adminSession();
+    if (session === null) return;
+    const summary = el.detailContent.querySelector('[data-admin-summary]');
+    if (summary !== null) summary.innerHTML = adminSummaryHtml(session);
+    const undoButton = el.detailContent.querySelector<HTMLButtonElement>('[data-admin-action="undo"]');
+    const redoButton = el.detailContent.querySelector<HTMLButtonElement>('[data-admin-action="redo"]');
+    if (undoButton !== null) undoButton.disabled = session.past.length === 0;
+    if (redoButton !== null) redoButton.disabled = session.future.length === 0;
+    const exportButton = el.detailContent.querySelector<HTMLButtonElement>('[data-admin-action="export"]');
+    if (exportButton !== null) exportButton.disabled = adminDraft(session).draft === null;
+    const previewButton = el.detailContent.querySelector<HTMLButtonElement>('[data-admin-action="preview"]');
+    if (previewButton !== null) previewButton.disabled = adminDraft(session).draft === null;
+    const review = el.detailContent.querySelector('[data-admin-review]');
+    if (review !== null) review.innerHTML = adminReviewHtml();
+    const submitButton = el.detailContent.querySelector<HTMLButtonElement>('[data-admin-action="submit"], [data-admin-action="send-confirmed"]');
+    if (submitButton !== null) {
+      submitButton.disabled = adminReview === null || !adminReview.confirmed || adminSubmitState === 'sending';
+      submitButton.textContent = adminSubmitState === 'sending' ? 'Отправка…' : adminSubmission === null ? 'Подготовить текст на сервере' : 'Отправить заявку в GitHub';
+    }
+  }
+
+  async function submitAdminRequest(): Promise<void> {
+    const session = adminSession();
+    if (session === null || adminSubmitState === 'sending' || !adminReview?.confirmed) return;
+    adminSubmitState = 'sending'; adminOutcome = null; adminNotice = null; updateAdminSummary();
+    try {
+      const sessionAtStart = session;
+      const requestId = adminSubmission?.requestId ?? newRequestId(Date.now(), () => crypto.getRandomValues(new Uint8Array(32)));
+      const threadId = adminSubmission?.threadId ?? adminThread?.threadId ?? requestId;
+      const review = await preparePropertyPacket(sessionAtStart, adminFactions(), requestId, threadId);
+      if (review === null || review.status !== 'ready' || review.draft === null) {
+        adminNotice = review?.errors[0] ?? 'Заявка не готова: проверьте правки.'; adminSubmission = null; return;
+      }
+      if (adminSubmission !== null && adminSubmission.snapshot !== review.draftSnapshot) {
+        adminNotice = 'Содержимое изменилось: проверьте заявку заново.'; adminSubmission = null; adminReview.confirmed = false; return;
+      }
+      const env = { gatewayUrl: readGatewayUrl(kernel.doc.querySelector('meta[name="issue-gateway"]')), origin: location.origin };
+      const prepared = await preparePropertySubmission(review.draft, env);
+      if (adminSession() !== sessionAtStart || adminReview === null || adminReview.preview.draftSnapshot !== review.draftSnapshot) {
+        adminNotice = 'Содержимое изменилось во время подготовки: проверьте заявку заново.'; adminSubmission = null; return;
+      }
+      if (prepared.status !== 'prepared') {
+        adminNotice = prepared.status === 'unauthorized' ? SUBMIT_MESSAGES.unauthorized :
+          prepared.status === 'disabled' ? SUBMIT_MESSAGES.disabled : prepared.status === 'closed' ? SUBMIT_MESSAGES.closed :
+          prepared.status === 'limit' ? SUBMIT_MESSAGES.limit : SUBMIT_MESSAGES.invalid;
+        adminOutcome = { status: prepared.status };
+        return;
+      }
+      adminReview = { preview: { status: 'preview_only', title: prepared.title, body: prepared.body,
+        warnings: ['Проверьте автора, время и приватность. Это точный текст будущей заявки.'], draftSnapshot: review.draftSnapshot },
+        acknowledged: false, confirmed: false };
+      adminSubmission = { requestId: prepared.requestId, threadId: prepared.threadId, fingerprint: prepared.fingerprint, snapshot: review.draftSnapshot };
+      adminNotice = 'Текст заявки подготовлен сервером. Проверьте его и подтвердите просмотр ещё раз.';
+    } catch {
+      adminOutcome = { status: 'unavailable' }; adminNotice = SUBMIT_MESSAGES.unavailable;
+    } finally { adminSubmitState = 'idle'; updateAdminSummary(); }
+  }
+
+  async function sendConfirmedAdminRequest(): Promise<void> {
+    const session = adminSession();
+    if (adminSubmission === null || !adminReview?.confirmed || adminSubmitState === 'sending' || session === null) return;
+    const currentDraft = adminDraft(session).draft;
+    if (currentDraft === null || JSON.stringify(currentDraft) !== adminSubmission.snapshot) {
+      adminNotice = 'Содержимое изменилось: проверьте заявку заново.'; adminSubmission = null; adminReview = null; updateAdminSummary(); return;
+    }
+    adminSubmitState = 'sending'; updateAdminSummary();
+    try {
+      const outcome = await submitPropertyPacket(adminSubmission, { gatewayUrl: readGatewayUrl(kernel.doc.querySelector('meta[name="issue-gateway"]')), origin: location.origin });
+      adminOutcome = outcome; adminNotice = SUBMIT_MESSAGES[outcome.status];
+      if (outcome.status === 'created' || outcome.status === 'existing') {
+        adminThread = { threadId: adminSubmission.threadId, ...(outcome.number === undefined ? {} : { number: outcome.number }) };
+      }
+    } catch { adminOutcome = { status: 'unavailable' }; adminNotice = SUBMIT_MESSAGES.unavailable; }
+    finally { adminSubmitState = 'idle'; updateAdminSummary(); }
+  }
 
   /* ------------------------------------------------------------------ доступ к записям */
 
@@ -136,6 +404,22 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
       return;
     }
 
+    // Перерисовка не должна терять недопечатанное поле правки администратора:
+    // фокус, значение и каретка сохраняются и восстанавливаются после рендера.
+    var editing: { field: string; value: string; start: number | null; end: number | null } | null = null;
+    var active = kernel.doc.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) {
+      var adminField = active.getAttribute('data-admin-field');
+      if (adminField !== null && el.detailContent.contains(active)) {
+        editing = {
+          field: adminField,
+          value: (active as HTMLInputElement).value,
+          start: (active as HTMLInputElement).selectionStart ?? null,
+          end: (active as HTMLInputElement).selectionEnd ?? null,
+        };
+      }
+    }
+
     if (planet) renderPlanetDetail(planet, system);
     else renderSystemDetail(system!);
 
@@ -143,6 +427,17 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
     el.pinButton.classList.toggle('active', state.pinned);
     syncDetailPreview();
     kernel.app.layoutMapControls();
+
+    if (editing !== null) {
+      var restored = el.detailContent.querySelector<HTMLElement>('[data-admin-field="' + editing.field + '"]');
+      if (restored !== null) {
+        restored.focus();
+        if ((restored instanceof HTMLInputElement || restored instanceof HTMLTextAreaElement)
+          && editing.start !== null && editing.end !== null) {
+          try { restored.setSelectionRange(editing.start, editing.end); } catch { /* каретка недоступна */ }
+        }
+      }
+    }
   }
 
   // Карточка, которую показывает наведение (не закреплена и показывает систему или место под
@@ -160,12 +455,22 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
   function renderSystemDetail(system: SystemRecord): void {
     el.detailType.textContent = 'СИСТЕМА';
     var worlds = system.worlds || [];
+    var admin = isAdminEdit() ? adminSessionFor('systems', String(system.id)) : null;
 
     var html = '';
-    html += '<h3 class="detail-title">' + escapeHtml(system.name.replace(/^Система\s+/, '')) + '</h3>';
-    html += '<p class="detail-subtitle">' + escapeHtml(
-      (system.primaryFaction || 'Фракции нет') + ' · ' + worlds.length + ' ' + plural(worlds.length, ['мир', 'мира', 'миров'])
-    ) + '</p>';
+    if (admin !== null) {
+      var adminValues = admin.present[0]!;
+      html += '<label class="detail-edit-field detail-edit-title"><span>Название</span>'
+        + '<input type="text" data-admin-field="name" value="' + escapeHtml(adminValues.name) + '"></label>';
+      html += '<p class="detail-subtitle">' + escapeHtml(
+        worlds.length + ' ' + plural(worlds.length, ['мир', 'мира', 'миров'])
+      ) + '</p>';
+    } else {
+      html += '<h3 class="detail-title">' + escapeHtml(system.name.replace(/^Система\s+/, '')) + '</h3>';
+      html += '<p class="detail-subtitle">' + escapeHtml(
+        (system.primaryFaction || 'Фракции нет') + ' · ' + worlds.length + ' ' + plural(worlds.length, ['мир', 'мира', 'миров'])
+      ) + '</p>';
+    }
 
     html += '<div class="detail-badges">';
     var provenanceBadge = system.canonical ? 'каноническая система · WorldBox' :
@@ -177,15 +482,26 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
       standard: 'Система', capital: 'Столица', unknown: 'Неизвестный тип', unknow: 'Неизвестный тип'
     };
     // The normal provenance badge already says "система"; avoid repeating it.
-    if (systemType !== 'standard' || provenanceBadge !== 'система') {
+    // В админской правке тип редактируется полем ниже, бейдж дублировать не нужно.
+    if (admin === null && (systemType !== 'standard' || provenanceBadge !== 'система')) {
       html += badge(systemTypeLabels[systemType] || systemType, systemType === 'capital' ? 'custom' : '');
     }
     if (system.mapVerified) html += badge('сверено с картой');
     if (system.needsReview) html += badge('требует проверки · Кегар', 'custom');
     html += '</div>';
 
-    html += '<div class="detail-note detail-description"><strong>Описание:</strong> ' +
-      escapeHtml(system.note || 'отсутствует.') + '</div>';
+    if (admin !== null) {
+      var adminValues2 = admin.present[0]!;
+      html += '<div class="detail-edit-grid">'
+        + adminFieldHtml('systems', 'type', adminValues2.type)
+        + adminFieldHtml('systems', 'faction', adminValues2.faction)
+        + adminFieldHtml('systems', 'source_url', adminValues2.source_url)
+        + '</div>';
+      html += adminFieldHtml('systems', 'description', adminValues2.description);
+    } else {
+      html += '<div class="detail-note detail-description"><strong>Описание:</strong> ' +
+        escapeHtml(system.note || 'отсутствует.') + '</div>';
+    }
 
     html += '<div class="detail-section-title"><span>МЕСТА СИСТЕМЫ</span><span>' + worlds.length + '</span></div>';
     if (worlds.length) {
@@ -243,11 +559,15 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
       html += '<div class="source-links"><a href="' + escapeHtml(system.wiki) + '" target="_blank" rel="noreferrer">StarCraft Wiki (EN) ↗</a></div>';
     }
 
+    if (admin !== null) {
+      html += adminSectionHtml(admin);
+    }
+
     el.detailContent.innerHTML = html;
 
     el.detailFooter.innerHTML =
       '<span>' + escapeHtml(system.id) + '</span>' +
-      '<button type="button" data-action="propose">Предложить правку</button>' +
+      (admin !== null ? '' : '<button type="button" data-action="propose">Предложить правку</button>') +
       '<button type="button" data-action="link">Ссылка</button>';
   }
 
@@ -255,18 +575,30 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
     el.detailType.textContent = 'МЕСТО';
     var terrain = planet.terrain || [];
     var factions = kernel.data.factionsOf(planet);
+    var admin = isAdminEdit() ? adminSessionFor('places', String(planet.id)) : null;
 
     var html = '';
     html += '<div class="detail-kicker"><span class="confidence-dot pdf-linked"></span>' +
       escapeHtml('строгий канон · StarCraft Wiki') + '</div>';
-    html += '<h3 class="detail-title">' + escapeHtml(planet.name) + '</h3>';
-    html += '<p class="detail-subtitle">' + escapeHtml(kernel.data.placeTypeLabel(planet, true)) +
-      (terrain.length ? ' · ' + escapeHtml(terrain.join(', ')) : '') + '</p>';
+    if (admin !== null) {
+      var adminValues = admin.present[0]!;
+      html += '<label class="detail-edit-field detail-edit-title"><span>Название</span>'
+        + '<input type="text" data-admin-field="name" value="' + escapeHtml(adminValues.name) + '"></label>';
+      html += '<p class="detail-subtitle">' + escapeHtml(
+        terrain.length ? terrain.join(', ') : 'место'
+      ) + '</p>';
+    } else {
+      html += '<h3 class="detail-title">' + escapeHtml(planet.name) + '</h3>';
+      html += '<p class="detail-subtitle">' + escapeHtml(kernel.data.placeTypeLabel(planet, true)) +
+        (terrain.length ? ' · ' + escapeHtml(terrain.join(', ')) : '') + '</p>';
+    }
 
     html += '<div class="detail-badges">';
-    kernel.data.placeTypesOf(planet).forEach(function (type) {
-      html += badge((PLACE_TYPES[type] || { label: type }).label, 'pdf-linked');
-    });
+    if (admin === null) {
+      kernel.data.placeTypesOf(planet).forEach(function (type) {
+        html += badge((PLACE_TYPES[type] || { label: type }).label, 'pdf-linked');
+      });
+    }
     if (planet.nameEn && planet.nameEn !== planet.name) html += badge(planet.nameEn);
     if (planet.status) html += badge(planet.status, 'custom');
     if (planet.onMap) html += badge('подпись на карте');
@@ -276,8 +608,18 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
     if (isGlobeCapablePlace(planet)) html += planetProfileStatusBadge(planet);
     html += '</div>';
 
-    html += '<div class="detail-note detail-description"><strong>Описание:</strong> ' +
-      escapeHtml(planet.note || 'отсутствует.') + '</div>';
+    if (admin !== null) {
+      var adminValues2 = admin.present[0]!;
+      html += '<div class="detail-edit-grid">'
+        + adminFieldHtml('places', 'type', adminValues2.type)
+        + adminFieldHtml('places', 'faction', adminValues2.faction)
+        + adminFieldHtml('places', 'source_url', adminValues2.source_url)
+        + '</div>';
+      html += adminFieldHtml('places', 'description', adminValues2.description);
+    } else {
+      html += '<div class="detail-note detail-description"><strong>Описание:</strong> ' +
+        escapeHtml(planet.note || 'отсутствует.') + '</div>';
+    }
 
     if (isGlobeCapablePlace(planet)) {
       html += '<div class="detail-globe-cta">' +
@@ -345,11 +687,15 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
         (planet.wikiConfidence ? ' · ' + escapeHtml(planet.wikiConfidence) : '') + ' ↗</a></div>';
     }
 
+    if (admin !== null) {
+      html += adminSectionHtml(admin);
+    }
+
     el.detailContent.innerHTML = html;
     el.detailFooter.innerHTML =
       '<span>' + escapeHtml(planet.id) + '</span>' +
       (system ? '<button type="button" data-action="system">← к системе</button>' : '') +
-      '<button type="button" data-action="propose">Предложить правку</button>' +
+      (admin !== null ? '' : '<button type="button" data-action="propose">Предложить правку</button>') +
       (!placePosition ? '<button type="button" data-action="center">Центрировать</button>' : '');
   }
 
@@ -454,7 +800,89 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
       kernel.app.toast(state.pinned ? 'Карточка закреплена' : 'Карточка закрывается при уходе курсора');
       if (!state.pinned) clearDetail();
     });
+    el.detailContent.addEventListener('change', function (event) {
+      var target = event.target as HTMLElement | null;
+      if (target === null) return;
+      var field = target.getAttribute('data-admin-field') as PropertyField | null;
+      if (field !== null && PROPERTY_FIELDS.includes(field)) {
+        var session = adminSession();
+        if (session === null) return;
+        var snapshot = session.snapshots[0]!;
+        setAdminSession(editProperty(session, snapshot.dataset, snapshot.recordId, field, (target as HTMLInputElement).value));
+        updateAdminSummary();
+        return;
+      }
+      var action = target.getAttribute('data-admin-action');
+      if (action === 'review-ack') {
+        if (adminReview !== null) {
+          adminReview = { ...adminReview, acknowledged: (target as HTMLInputElement).checked, confirmed: false };
+          updateAdminSummary();
+        }
+        return;
+      }
+      if (action === 'import') {
+        var file = (target as HTMLInputElement).files?.[0];
+        if (!file) return;
+        var current = adminSession();
+        if (current === null) return;
+        var currentSession: PropertySession = current;
+        void file.text().then(function (text) {
+          try {
+            var restored = restorePropertyDraft(JSON.parse(text) as unknown, currentSession, adminFactions());
+            setAdminSession(restored.session);
+            adminNotice = 'Локальный черновик загружен.';
+          } catch (error) {
+            adminNotice = error instanceof Error ? error.message : 'Черновик не загружен.';
+          }
+          renderDetail();
+        }).catch(function () {
+          adminNotice = 'Черновик не загружен.';
+          renderDetail();
+        });
+      }
+    });
     el.detailContent.addEventListener('click', function (event) {
+      var adminButton = (event.target as Element).closest<HTMLElement>('[data-admin-action]');
+      if (adminButton !== null) {
+        var adminAction = adminButton.getAttribute('data-admin-action');
+        var session = adminSession();
+        if (adminAction === 'undo' && session !== null) { setAdminSession(undoProperty(session)); renderDetail(); return; }
+        if (adminAction === 'redo' && session !== null) { setAdminSession(redoProperty(session)); renderDetail(); return; }
+        if (adminAction === 'preview' && session !== null) {
+          var preview = preparePropertyLocalPreview(session, adminFactions());
+          if (preview !== null) {
+            adminReview = { preview, acknowledged: false, confirmed: false };
+            updateAdminSummary();
+          }
+          return;
+        }
+        if (adminAction === 'review-confirm' && adminReview !== null && adminReview.acknowledged) {
+          adminReview = { ...adminReview, confirmed: true };
+          updateAdminSummary();
+          return;
+        }
+        if (adminAction === 'submit') { void submitAdminRequest(); return; }
+        if (adminAction === 'send-confirmed') { void sendConfirmedAdminRequest(); return; }
+        if (adminAction === 'new-thread') {
+          adminThread = null; adminSubmission = null; adminReview = null; adminNotice = 'Следующая заявка начнёт новую нить.';
+          updateAdminSummary();
+          return;
+        }
+        if (adminAction === 'export' && session !== null) {
+          var draft = adminDraft(session).draft;
+          if (draft === null) return;
+          var blob = new Blob([JSON.stringify(draft, null, 2) + '\n'], { type: 'application/json' });
+          var url = URL.createObjectURL(blob);
+          var link = kernel.doc.createElement('a');
+          link.href = url;
+          link.download = 'sector-properties-local-draft.json';
+          kernel.doc.body.appendChild(link);
+          link.click();
+          link.remove();
+          URL.revokeObjectURL(url);
+          return;
+        }
+      }
       // Ссылка на 3D-глобус (и внешние источники) открывается обычным переходом:
       // карточку-предпросмотр мы намеренно не превращаем в перехватчик навигации.
       if ((event.target as Element).closest('a[href]')) return;
