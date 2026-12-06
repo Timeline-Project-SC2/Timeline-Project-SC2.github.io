@@ -254,6 +254,36 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .detail-footer button { border: 1px solid rgba(173,197,226,.18); background: transparent; color: #c0d0e4; padding: 7px 9px; font: 8px var(--mono); cursor: pointer; }
 .detail-footer button:hover { border-color: rgba(181,211,250,.48); background: rgba(149,185,230,.08); }
 
+/* Правка свойств в карточке (только админская копия): поля стоят там же,
+   где показаны название, тип, фракция, описание и ссылка. */
+.detail-edit-field { display: grid; gap: 5px; margin: 10px 0; color: #8795a8; font: 8px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.detail-edit-field > span { color: #8795a8; }
+.detail-edit-field :is(input, select, textarea) { width: 100%; box-sizing: border-box; min-height: 36px; padding: 8px 10px; border: 1px solid rgba(173,197,226,.24); border-radius: 4px; background: rgba(5,10,17,.72); color: #e4ebf4; font: 13px/1.45 var(--sans); letter-spacing: 0; text-transform: none; }
+.detail-edit-field textarea { min-height: 92px; resize: vertical; }
+.detail-edit-field :is(input, select, textarea):focus-visible { outline: 2px solid rgba(181,211,250,.7); outline-offset: 1px; border-color: rgba(181,211,250,.55); }
+.detail-edit-title { margin-top: 8px; }
+.detail-edit-title input { font-size: 18px; font-weight: 550; color: var(--white); }
+.detail-edit-grid { display: grid; gap: 0 10px; grid-template-columns: 1fr 1fr; }
+.detail-edit-grid .detail-edit-field:last-child { grid-column: 1 / -1; }
+.detail-edit { margin-top: 6px; }
+.detail-edit-note { margin: 8px 0; color: #8190a5; font-size: 11px; line-height: 1.5; }
+.detail-edit-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.detail-edit-row button { min-height: 36px; padding: 0 12px; border: 1px solid rgba(173,197,226,.24); border-radius: 4px; background: transparent; color: #c0d0e4; font: 11px var(--mono); cursor: pointer; }
+.detail-edit-row button:hover { border-color: rgba(181,211,250,.55); background: rgba(149,185,230,.08); }
+.detail-edit-row button:disabled { opacity: .45; cursor: default; }
+.detail-edit-check { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; color: #96a6ba; font-size: 11px; line-height: 1.5; }
+.detail-edit-check input { width: 18px; height: 18px; margin: 0; flex: 0 0 18px; accent-color: #95b9e6; }
+.detail-edit-review { margin-top: 10px; padding: 10px; border: 1px solid rgba(173,197,226,.18); background: rgba(255,255,255,.018); }
+.detail-edit-review h4 { margin: 10px 0 6px; color: #d5e3f5; font-size: 12px; }
+.detail-edit-review h4:first-child { margin-top: 0; }
+.detail-edit-review p, .detail-edit-review li { color: #96a6ba; font-size: 11px; line-height: 1.55; }
+.detail-edit-review ul { margin: 6px 0; padding-left: 18px; }
+.detail-edit-preview { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; padding: 8px; border: 1px solid rgba(173,197,226,.14); background: rgba(5,10,17,.6); color: #c0d0e4; font: 11px/1.5 var(--mono); }
+.detail-edit-issues { color: #e8b4b8; }
+.detail-edit :is(ul, ol) { margin: 6px 0; padding-left: 18px; color: #96a6ba; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+.detail-edit del { color: #8d9db1; }
+.detail-edit ins { color: #d5e3f5; text-decoration: none; }
+
 /* Small map UI */
 .map-notice { position: absolute; z-index: 5; right: 14px; top: 73px; display: flex; align-items: center; gap: 7px; max-width: 316px; min-height: 28px; padding: 0 8px; background: rgba(5,10,17,.76); border: 1px solid rgba(169,193,221,.15); color: #94a2b4; font: 8px var(--mono); letter-spacing: .005em; pointer-events: auto; backdrop-filter: blur(5px); transition: opacity .18s ease; }
 .map-notice b { color: #dce7f4; font-weight: 550; }
