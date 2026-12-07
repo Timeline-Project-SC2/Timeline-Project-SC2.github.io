@@ -245,7 +245,7 @@ export function setBrushWidth(session: EditorSession, pixels: number): EditorSes
 }
 
 export function selectArea(session: EditorSession, areaId: string | null): EditorSession {
-  return { ...session, selection: areaId };
+  return session.selection === areaId ? session : { ...session, selection: areaId, contourEdit: null };
 }
 
 /** Перевод ширины кисти из экранных пикселей в мировые единицы. */
@@ -873,7 +873,9 @@ export function setParent(session: EditorSession, areaId: string, parentId: stri
 }
 
 export function removeArea(session: EditorSession, areaId: string): EditorSession {
-  if (!session.doc.areas.some((area) => area.id === areaId)) throw new RangeError(`Область ${areaId} не найдена`);
+  const area = session.doc.areas.find((item) => item.id === areaId);
+  if (area === undefined) throw new RangeError(`Область ${areaId} не найдена`);
+  if (area.boundary !== undefined) throw new RangeError('Объект границ сектора нельзя удалить.');
   // Сочетания удалённой области не остаются «висячими»: пары с её участием
   // удаляются вместе с ней, состав групп чистится. Это не молчаливая потеря:
   // запись журнала перечисляет удалённые сочетания (§8 ТЗ).
@@ -937,6 +939,7 @@ export interface FillCheck {
  */
 export function canFillArea(area: Area | null): FillCheck {
   if (area === null) return { ok: false, reason: 'Область не выбрана.' };
+  if (area.boundary !== undefined) return { ok: false, reason: 'Объект границ сектора нельзя залить или закрасить.' };
   const hasClosedRing = area.rings.length > 0 && area.closed;
   const hasClosedStroke = (area.strokes ?? []).some((stroke) => stroke.closed);
   if (!hasClosedRing && !hasClosedStroke) {
@@ -1063,6 +1066,10 @@ export function addForceFill(
   session: EditorSession,
   input: { readonly id: string; readonly rings: readonly Ring[]; readonly color: string; readonly areaId?: string | null; readonly alpha?: number },
 ): EditorSession {
+  if (input.areaId != null) {
+    const area = session.doc.areas.find((item) => item.id === input.areaId);
+    if (area?.boundary !== undefined) throw new RangeError('Объект границ сектора нельзя залить или закрасить.');
+  }
   const override = createOverrideStroke({
     id: input.id,
     rings: input.rings,

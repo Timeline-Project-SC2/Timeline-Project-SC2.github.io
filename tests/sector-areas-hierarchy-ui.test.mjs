@@ -702,3 +702,39 @@ test('многокомпонентная пара, отмена RAF на destroy
     globalThis.window.cancelAnimationFrame = prevCancel;
   }
 });
+
+test('выбор по имени включает правку и сохраняется при переключении инструмента', () => {
+  const h = harness(docWithPairAndLine());
+  const button = new FakeNode('button');
+  button.setAttribute('data-action', 'hierarchy-select');
+  button.setAttribute('data-area', 'area-2');
+  h.click(button);
+  assert.equal(h.ui.enabled(), true);
+  assert.equal(h.session().selection, 'area-2');
+  assert.match(h.status(), /«Бета»/);
+  assert.match(h.block.innerHTML, /data-area="area-2" aria-pressed="true"/);
+  h.clickTool();
+  h.clickTool();
+  assert.match(h.status(), /«Бета»/);
+  assert.equal(h.session().past.length, 1, 'выбор не записан в историю');
+  h.ui.destroy();
+});
+
+test('в перекрытии сохраняется явно выбранная область; смена закрывает старые якоря', () => {
+  const h = harness(docWithPairAndLine());
+  h.clickTool();
+  h.pointer('pointerdown', 1500, 1500);
+  const line = sampleRing(h.session().doc.areas[0].rings[0]);
+  const point = curvePointAt(line, 0.17, true);
+  h.dblclick(point[0], point[1]);
+  assert.equal(h.ui.contourEditAreaId(), 'area-1');
+  const select = new FakeNode('button');
+  select.setAttribute('data-action', 'hierarchy-select');
+  select.setAttribute('data-area', 'area-2');
+  h.click(select);
+  assert.equal(h.session().selection, 'area-2');
+  assert.equal(h.ui.contourEditAreaId(), null);
+  h.pointer('pointerdown', 3000, 3000);
+  assert.equal(h.session().selection, 'area-2', 'явный выбор не перехватывается перекрывающей областью');
+  h.ui.destroy();
+});

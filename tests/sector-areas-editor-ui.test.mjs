@@ -557,6 +557,8 @@ test('две заливки в панели различимы и не подм�
   const api = createSectorAreasEditorUi({
     kernel: fakeKernelWithFactions(docWithArea()), panel, canvas: null, stage: null, storage: null,
   });
+  assert.doesNotMatch(blockHtml(panel, 'properties'), /data-action="force"/, 'без выбора команды области не показываются');
+  clickPanel(panel, 'select', { value: 'area-1' });
   const html = blockHtml(panel, 'properties');
   assert.match(html, /data-action="force"/, 'заливка-override');
   assert.match(html, /data-action="fill-state"/, 'заливка фигуры как состояние');
@@ -570,6 +572,7 @@ test('палитра фракций — из существующего исто
   const api = createSectorAreasEditorUi({
     kernel: fakeKernelWithFactions(docWithArea()), panel, canvas: null, stage: null, storage: null,
   });
+  clickPanel(panel, 'select', { value: 'area-1' });
   const html = blockHtml(panel, 'properties');
   // Первый и выбранный вариант — нейтральная: новая область начинает без фракции.
   assert.match(html, /<option value="" selected>Без фракции/);
@@ -615,6 +618,7 @@ test('открытую линию залить нельзя: кнопка нед
   const api = createSectorAreasEditorUi({
     kernel: fakeKernelWithFactions(open), panel, canvas: null, stage: null, storage: null,
   });
+  clickPanel(panel, 'select', { value: 'area-1' });
   const html = blockHtml(panel, 'properties');
   assert.match(html, /data-action="fill-state" disabled/, 'на открытой линии заливка недоступна');
   assert.match(html, /не заливается/, 'причина видна заранее');
@@ -1601,4 +1605,24 @@ test('нарисованная фигура не сглаживается: пр�
   const ys = geometry.rings[0].points.map((point) => point[1]);
   assert.deepEqual([Math.min(...xs), Math.max(...xs)], [900, 1250], 'границы по X совпадают с нарисованными');
   assert.deepEqual([Math.min(...ys), Math.max(...ys)], [200, 500], 'границы по Y совпадают с нарисованными');
+});
+
+test('объект границ нельзя удалить или залить из панели', () => {
+  const doc = parseSectorAreas(JSON.parse(read('data/sector-areas.json')));
+  for (const area of doc.areas.filter((item) => item.boundary !== undefined)) {
+    const panel = fakePanel();
+    const api = createSectorAreasEditorUi({
+      kernel: fakeKernelWithFactions(doc), panel, canvas: null, stage: null, storage: null,
+    });
+    clickPanel(panel, 'select', { value: area.id });
+    const html = blockHtml(panel, 'properties');
+    assert.match(html, /data-action="remove" disabled/);
+    assert.match(html, /data-action="force" disabled/);
+    assert.match(html, /data-action="fill-state" disabled/);
+    const before = exportDoc(api.session());
+    for (const action of ['remove', 'force', 'fill-state']) clickPanel(panel, action);
+    assert.equal(exportDoc(api.session()), before, area.id);
+    assert.equal(api.session().past.length, 0);
+    api.destroy();
+  }
 });

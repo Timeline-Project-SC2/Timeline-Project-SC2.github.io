@@ -260,6 +260,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .detail-edit-field > span { color: #8795a8; }
 .detail-edit-field :is(input, select, textarea) { width: 100%; box-sizing: border-box; min-height: 36px; padding: 8px 10px; border: 1px solid rgba(173,197,226,.24); border-radius: 4px; background: rgba(5,10,17,.72); color: #e4ebf4; font: 13px/1.45 var(--sans); letter-spacing: 0; text-transform: none; }
 .detail-edit-field textarea { min-height: 92px; resize: vertical; }
+.detail-edit-faction-hint { color: #aab7c8; font: 11px/1.4 var(--sans); letter-spacing: 0; text-transform: none; }
 .detail-edit-field :is(input, select, textarea):focus-visible { outline: 2px solid rgba(181,211,250,.7); outline-offset: 1px; border-color: rgba(181,211,250,.55); }
 .detail-edit-title { margin-top: 8px; }
 .detail-edit-title input { font-size: 18px; font-weight: 550; color: var(--white); }

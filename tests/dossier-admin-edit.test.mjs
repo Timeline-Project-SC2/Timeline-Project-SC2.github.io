@@ -4,6 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { factionFieldHtml } from '../src/atlas/dossier-card.ts';
+import { createPropertySession, editProperty, undoProperty, redoProperty } from '../src/atlas/sector-property-session.ts';
+import { preparePropertyDraft, restorePropertyDraft } from '../src/atlas/sector-property-draft.ts';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -15,10 +18,7 @@ test('в админской копии карточка редактируема
   assert.match(dossier, /data-admin-field/);
   assert.match(dossier, /ПРАВКА АДМИНИСТРАТОРА/);
   assert.match(dossier, /adminSessionFor/);
-  // Публичный путь через «Предложить правку» сохранён для не-админской карточки.
-  assert.match(dossier, /data-action="propose">Предложить правку/);
-  // В админской карточке кнопка предложения скрыта (правка идёт прямо в карточке).
-  assert.match(dossier, /admin !== null \? '' : '<button type="button" data-action="propose">Предложить правку<\/button>'/);
+  assert.doesNotMatch(dossier, /data-action="propose"/);
 });
 
 test('все пять полей редактируются в карточке системы и места', () => {
@@ -61,4 +61,30 @@ test('стили правки есть в общей карточке, а не �
   const adminCss = read('site/sector/admin-edit/admin-edit.css');
   assert.doesNotMatch(adminCss, /admin-editor-point-properties/);
   assert.doesNotMatch(adminCss, /admin-editor-point-preview/);
+});
+
+test('фракция предлагает справочник и допускает новое имя без изменения справочника', () => {
+  const names = new Set(['—', 'Доминион Терран', 'Имя "<опасное>']);
+  const html = factionFieldHtml('Новая "<фракция>', names);
+  assert.match(html, /data-admin-field="faction" list="detail-faction-options"/);
+  assert.match(html, /value="Доминион Терран"/);
+  assert.match(html, /value="Имя &quot;&lt;опасное&gt;"/);
+  assert.match(html, /value="Новая &quot;&lt;фракция&gt;"/);
+  assert.doesNotMatch(html, /<option value="—"/);
+  assert.match(html, /подготовьте отдельный CSV/);
+  assert.equal(names.size, 3);
+});
+
+test('новая фракция проходит историю и локальный черновик с предупреждением', () => {
+  const fields = Object.fromEntries(['name', 'type', 'faction', 'description', 'source_url']
+    .map((field) => [field, { raw: field === 'name' ? 'Корхал' : '', effective: field === 'name' ? 'Корхал' : '' }]));
+  const initial = createPropertySession([{ dataset: 'systems', recordId: '1', fields }]);
+  const edited = editProperty(initial, 'systems', '1', 'faction', 'Новая фракция');
+  assert.equal(undoProperty(edited).present[0].faction, '');
+  assert.equal(redoProperty(undoProperty(edited)).present[0].faction, 'Новая фракция');
+  const names = new Set(['Доминион Терран']);
+  const { draft, problems } = preparePropertyDraft(edited, names);
+  assert.ok(draft);
+  assert.match(problems[0].message, /отсутствует в текущем справочнике/);
+  assert.equal(restorePropertyDraft(draft, initial, names).session.present[0].faction, 'Новая фракция');
 });

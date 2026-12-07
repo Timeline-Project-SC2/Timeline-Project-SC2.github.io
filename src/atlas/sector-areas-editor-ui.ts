@@ -42,6 +42,8 @@ import {
 } from './sector-areas-editor.ts';
 import type { EditorSession, SnapMode } from './sector-areas-editor.ts';
 import { displayedGridTierFor } from './sector-scene.ts';
+import { smoothPolyline } from './sector-bounds.ts';
+import { smoothBoundaryAtMapEdge } from './sector-boundary-path.ts';
 import type { FrameViewport, SceneCamera } from './sector-scene.ts';
 import { snapStrokeToDisplayedGrid } from './sector-areas-snap.ts';
 import { areaSize } from './sector-areas-render.ts';
@@ -798,9 +800,8 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
   }
 
   function traceRing(ctx: CanvasRenderingContext2D, area: Area, color: string, dash: readonly number[]): void {
-    const ring = area.rings[0];
-    if (ring !== undefined && ring.length >= 2) {
-      tracePolyline(ctx, ring, color, dash);
+    for (const ring of area.rings) {
+      if (ring.length >= 2) tracePolyline(ctx, ring, color, dash);
     }
     for (const stroke of area.strokes ?? []) {
       const pts = stroke.closed && stroke.points.length > 1
@@ -896,7 +897,45 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     }
   }
 
-  /** Один проход по оверлею: штрих во время рисования и сравнение по флажку. */
+  /** Контур выбора не меняет документ; для границ повторяет кривую карты. */
+  function drawSelection(ctx: CanvasRenderingContext2D): void {
+    const area = selected();
+    if (area === null) return;
+    const boundary = area.boundary;
+    const ring = area.rings[0];
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    const draw = (color: string, width: number, dash: readonly number[]): void => {
+      ctx.lineWidth = width;
+      if (boundary === undefined || ring === undefined || ring.length < 2) {
+        traceRing(ctx, area, color, dash);
+        return;
+      }
+      const points = ring.map(screenOf).filter((point): point is { x: number; y: number } => point !== null)
+        .map((point) => [point.x, point.y] as const);
+      if (points.length < 2) return;
+      const corner = screenOf([0, 0]);
+      const far = screenOf([SECTOR_AREAS_MAP_SIZE, SECTOR_AREAS_MAP_SIZE]);
+      const path = boundary.kind === 'nebula' && corner !== null && far !== null
+        ? smoothBoundaryAtMapEdge(points, { left: corner.x, right: far.x, top: corner.y, bottom: far.y })
+        : smoothPolyline(points, area.closed);
+      ctx.beginPath();
+      ctx.moveTo(path.start[0], path.start[1]);
+      for (const curve of path.curves) ctx.quadraticCurveTo(curve.control[0], curve.control[1], curve.end[0], curve.end[1]);
+      if (path.tail !== null) ctx.lineTo(path.tail[0], path.tail[1]);
+      if (path.closed) ctx.closePath();
+      ctx.setLineDash([...dash]);
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    };
+    draw('rgba(4, 16, 32, .9)', 5, []);
+    draw('#a6e7ff', 2.5, [8, 5]);
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  /** Один проход по оверлею: выбор, штрих и сравнение по флажку. */
   function paintOverlay(): void {
     const ctx = previewCanvas();
     if (ctx === null) return;
@@ -905,6 +944,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     ctx.rect(0, 0, overlayW, overlayH);
     ctx.clip();
     if (previewOn) drawCompare(ctx);
+    drawSelection(ctx);
     if (drawing) drawStroke(ctx);
     ctx.restore();
   }
@@ -916,7 +956,7 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
 
   function overlayStep(): void {
     overlayFrame = 0;
-    if (!previewOn) return;
+    if (!previewOn && selected() === null) return;
     const key = viewKey();
     if (key !== lastViewKey) {
       lastViewKey = key;
@@ -1350,7 +1390,12 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
     const options = placeholder + areas.map((area) => (
       `<option value="${escapeHtml(area.id)}"${area.id === session.selection ? ' selected' : ''}>${escapeHtml(areaLabel(area))}</option>`
     )).join('');
-    const area = selected() ?? areas[0]!;
+    const area = selected();
+    if (area === null) {
+      return '<div class="admin-editor-row"><button type="button" data-action="create-area">+ Создать новую область</button></div>'
+        + '<label class="admin-editor-field">Область <select data-action="select">' + options + '</select></label>'
+        + '<p class="admin-editor-hint">Выберите область в списке или на карте в режиме «Правка якорями».</p>';
+    }
     const vertices = totalVertices(area) + strokeVertices(area);
     const strokesCount = area.strokes?.length ?? 0;
     return [
@@ -1365,14 +1410,14 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       '<div class="admin-editor-row">',
       '<button type="button" data-action="rename">Переименовать</button>',
       '<button type="button" data-action="add-state">Состояние</button>',
-      '<button type="button" data-action="remove">Удалить</button>',
+      '<button type="button" data-action="remove"' + (area.boundary === undefined ? '' : ' disabled title="Объект границ сектора нельзя удалить."') + '>Удалить</button>',
       '</div>',
       '<label class="admin-editor-field admin-editor-field-inline">Цвет заливки <input type="color" value="' + color + '" data-field="color"></label>',
       // Два разных действия заливки: override поверх выбранной области и
       // заливка новой замкнутой фигуры как её состояние. Кнопки разные всегда,
       // второе недоступно на открытой линии — до её выбора, а не после отказа.
       '<div class="admin-editor-row">',
-      '<button type="button" data-action="force">Закрасить (F)</button>',
+      '<button type="button" data-action="force"' + (area.boundary === undefined ? '' : ' disabled title="Объект границ сектора нельзя закрасить."') + '>Закрасить (F)</button>',
       '<button type="button" data-action="fill-state"' + (canFillArea(area).ok ? '' : ' disabled')
         + ' title="' + escapeHtml(canFillArea(area).reason ?? 'Залить замкнутую фигуру как её состояние') + '">Залить фигуру</button>',
       '</div>',
@@ -1565,9 +1610,12 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       if (nav) navigationObserver.observe(nav);
       if (stage !== null && stage !== undefined) navigationObserver.observe(stage);
     }
-    if (previewOn) {
+    if (previewOn || selected() !== null) {
       lastViewKey = '';
       paintOverlay();
+      startOverlayLoop();
+    } else if (!drawing) {
+      stopOverlayLoop();
     }
   }
 
@@ -2113,7 +2161,12 @@ export function createSectorAreasEditorUi(options: SectorAreasEditorUiOptions): 
       case 'add-state': addState(); break;
       case 'remove': {
         const area = selected();
-        if (area !== null) commit(removeArea(session, area.id));
+        if (area?.boundary !== undefined) {
+          notice = 'Объект границ сектора нельзя удалить.';
+          refresh();
+        } else if (area !== null) {
+          commit(removeArea(session, area.id));
+        }
         break;
       }
       case 'force': forceFill(); break;

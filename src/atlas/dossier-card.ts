@@ -21,6 +21,17 @@ import { newRequestId, preparePropertyPacket } from './sector-property-packet.ts
 import { SUBMIT_MESSAGES, preparePropertySubmission, readGatewayUrl, submitPropertyPacket } from './sector-property-submit.ts';
 import type { SubmitOutcome } from './sector-property-submit.ts';
 import type { PropertyDataset, PropertyField } from './sector-property-overlay.ts';
+import { proposeFactionCsv } from './sector-faction-proposal.ts';
+
+/** Справочник даёт подсказки, но новое имя остаётся только правкой свойства. */
+export function factionFieldHtml(value: string, names: ReadonlySet<string>): string {
+  const options = [...names].filter((name) => name !== '—' && name !== '').sort((a, b) => a.localeCompare(b, 'ru'))
+    .map((name) => '<option value="' + escapeHtml(name) + '"></option>').join('');
+  return '<label class="detail-edit-field"><span>Фракция</span>'
+    + '<input type="text" data-admin-field="faction" list="detail-faction-options" value="' + escapeHtml(value) + '" placeholder="Без фракции">'
+    + '<small class="detail-edit-faction-hint">Выберите фракцию или введите новое название. Для общего справочника подготовьте отдельный CSV ниже.</small></label>'
+    + '<datalist id="detail-faction-options">' + options + '</datalist>';
+}
 
 export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
   const state = kernel.state;
@@ -31,8 +42,7 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
    * единственное место правки свойств точек: название, тип, фракция,
    * описание и ссылка редактируются там же, где они показаны. Отдельного
    * экрана «Свойства точек» в доке редактора больше нет. На публичном
-   * `/sector/` карточка остаётся только для чтения, а правка идёт через
-   * «Предложить правку» (модалка игрока). Сессии хранятся по объекту, чтобы
+   * `/sector/` карточка остаётся только для чтения. Сессии хранятся по объекту, чтобы
    * переключение между системами не теряло несохранённые правки. */
 
   const ADMIN_FIELD_LABELS: Record<PropertyField, string> = {
@@ -45,6 +55,8 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
   let adminOutcome: SubmitOutcome | null = null;
   let adminNotice: string | null = null;
   let adminThread: { threadId: string; number?: number } | null = null;
+  let adminFactionColor = '#dfe7f2';
+  let adminFactionPreparing = false;
 
   function isAdminEdit(): boolean {
     return kernel.doc.querySelector('[data-admin-editor]') !== null;
@@ -146,14 +158,7 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
       )).join('');
       return '<label class="detail-edit-field"><span>' + label + '</span><select data-admin-field="' + field + '">' + options + '</select></label>';
     }
-    if (field === 'faction') {
-      const names = [...adminFactions()].sort((a, b) => a.localeCompare(b, 'ru'));
-      const list = [...names];
-      if (value !== '' && !list.includes(value)) list.push(value);
-      const options = '<option value=""' + (value === '' ? ' selected' : '') + '>Без фракции</option>'
-        + list.map((name) => '<option value="' + escapeHtml(name) + '"' + (name === value ? ' selected' : '') + '>' + escapeHtml(name) + '</option>').join('');
-      return '<label class="detail-edit-field"><span>' + label + '</span><select data-admin-field="' + field + '">' + options + '</select></label>';
-    }
+    if (field === 'faction') return factionFieldHtml(value, adminFactions());
     return '<label class="detail-edit-field"><span>' + label + '</span>'
       + '<input type="text" data-admin-field="' + field + '" value="' + escapeHtml(value) + '"></label>';
   }
@@ -191,6 +196,47 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
       + '</section>';
   }
 
+  function adminFactionProposalHtml(session: PropertySession): string {
+    const name = session.present[0]?.faction ?? '';
+    if (!name.trim() || adminFactions().has(name)) return '';
+    return '<p class="detail-edit-note">Новая фракция: подготовьте отдельный кандидат справочника. Он не изменяет сайт или исходную таблицу.</p>'
+      + '<label class="detail-edit-field"><span>Цвет новой фракции</span><input type="color" data-admin-action="faction-color" value="' + escapeHtml(adminFactionColor) + '"></label>'
+      + '<button type="button" data-admin-action="faction-proposal"' + (adminFactionPreparing ? ' disabled' : '') + '>Скачать кандидат factions.csv</button>';
+  }
+
+  async function downloadFactionProposal(): Promise<void> {
+    if (adminFactionPreparing) return;
+    const session = adminSession();
+    const name = session?.present[0]?.faction ?? '';
+    if (session === null || !name.trim()) return;
+    const color = adminFactionColor;
+    adminFactionPreparing = true;
+    adminNotice = null;
+    updateAdminSummary();
+    try {
+      const response = await fetch('/data/factions.csv', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok || response.headers.get('content-type')?.toLowerCase().includes('text/html')) throw new Error('Не удалось загрузить справочник фракций.');
+      const source = await response.text();
+      if (adminSession() !== session || adminFactionColor !== color) throw new Error('Правка изменилась во время подготовки; повторите скачивание.');
+      const csv = proposeFactionCsv(source, name, color);
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      try {
+        const link = kernel.doc.createElement('a');
+        link.href = url;
+        link.download = 'factions-proposed.csv';
+        kernel.doc.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally { URL.revokeObjectURL(url); }
+      adminNotice = 'Кандидат скачан. Сверьте его с актуальным справочником и источником Sheets перед применением; сайт не изменён.';
+    } catch (error) {
+      adminNotice = error instanceof Error ? error.message : 'Не удалось подготовить кандидат справочника.';
+    } finally {
+      adminFactionPreparing = false;
+      updateAdminSummary();
+    }
+  }
+
   function adminSectionHtml(session: PropertySession): string {
     const draftReady = adminDraft(session).draft !== null;
     return '<div class="detail-edit" data-admin-edit>'
@@ -200,6 +246,7 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
       + '<button type="button" data-admin-action="undo"' + (session.past.length ? '' : ' disabled') + '>Отменить</button>'
       + '<button type="button" data-admin-action="redo"' + (session.future.length ? '' : ' disabled') + '>Повторить</button></div>'
       + '<div data-admin-summary>' + adminSummaryHtml(session) + '</div>'
+      + '<div data-admin-faction-proposal>' + adminFactionProposalHtml(session) + '</div>'
       + '<div class="detail-edit-row"><button type="button" data-admin-action="preview"' + (draftReady ? '' : ' disabled') + '>Посмотреть будущую заявку</button></div>'
       + '<div data-admin-review>' + adminReviewHtml() + '</div>'
       + '<div class="detail-edit-row"><button type="button" data-admin-action="export"' + (draftReady ? '' : ' disabled') + '>Скачать локальный черновик</button></div>'
@@ -213,6 +260,8 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
     if (session === null) return;
     const summary = el.detailContent.querySelector('[data-admin-summary]');
     if (summary !== null) summary.innerHTML = adminSummaryHtml(session);
+    const factionProposal = el.detailContent.querySelector('[data-admin-faction-proposal]');
+    if (factionProposal !== null) factionProposal.innerHTML = adminFactionProposalHtml(session);
     const undoButton = el.detailContent.querySelector<HTMLButtonElement>('[data-admin-action="undo"]');
     const redoButton = el.detailContent.querySelector<HTMLButtonElement>('[data-admin-action="redo"]');
     if (undoButton !== null) undoButton.disabled = session.past.length === 0;
@@ -567,7 +616,6 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
 
     el.detailFooter.innerHTML =
       '<span>' + escapeHtml(system.id) + '</span>' +
-      (admin !== null ? '' : '<button type="button" data-action="propose">Предложить правку</button>') +
       '<button type="button" data-action="link">Ссылка</button>';
   }
 
@@ -695,7 +743,6 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
     el.detailFooter.innerHTML =
       '<span>' + escapeHtml(planet.id) + '</span>' +
       (system ? '<button type="button" data-action="system">← к системе</button>' : '') +
-      (admin !== null ? '' : '<button type="button" data-action="propose">Предложить правку</button>') +
       (!placePosition ? '<button type="button" data-action="center">Центрировать</button>' : '');
   }
 
@@ -813,6 +860,10 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
         return;
       }
       var action = target.getAttribute('data-admin-action');
+      if (action === 'faction-color') {
+        adminFactionColor = (target as HTMLInputElement).value;
+        return;
+      }
       if (action === 'review-ack') {
         if (adminReview !== null) {
           adminReview = { ...adminReview, acknowledged: (target as HTMLInputElement).checked, confirmed: false };
@@ -846,6 +897,7 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
       if (adminButton !== null) {
         var adminAction = adminButton.getAttribute('data-admin-action');
         var session = adminSession();
+        if (adminAction === 'faction-proposal') { void downloadFactionProposal(); return; }
         if (adminAction === 'undo' && session !== null) { setAdminSession(undoProperty(session)); renderDetail(); return; }
         if (adminAction === 'redo' && session !== null) { setAdminSession(redoProperty(session)); renderDetail(); return; }
         if (adminAction === 'preview' && session !== null) {
@@ -908,9 +960,6 @@ export function createDossierCard(kernel: AtlasKernel): DossierCardApi {
         state.activePlanetId = null;
         renderDetail();
         updateHash();
-      } else if (action === 'propose') {
-        if (state.activePlanetId) kernel.propertyRequest?.open('places', state.activePlanetId);
-        else if (state.activeSystemId) kernel.propertyRequest?.open('systems', state.activeSystemId);
       }
     });
   }

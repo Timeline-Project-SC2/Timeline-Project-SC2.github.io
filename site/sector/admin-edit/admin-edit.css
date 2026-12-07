@@ -1111,8 +1111,10 @@ html.admin-editor-authorized body .toast.admin-access-notice { color: var(--text
 #adminEditorPanel { --muted: #b4ccc7; }
 #adminEditorPanel .admin-editor-area-order { list-style: none; padding: 0; }
 #adminEditorPanel .admin-editor-area-order li { display: flex; align-items: center; gap: 8px; padding: 6px; border-bottom: 1px solid var(--shell-line); cursor: grab; }
-#adminEditorPanel .admin-editor-area-order li span { flex: 1; overflow-wrap: anywhere; }
 #adminEditorPanel .admin-editor-area-order button { min-width: 44px; color: var(--text); background: var(--panel-2); border: 1px solid var(--shell-line); }
+#adminEditorPanel .admin-editor-area-order .admin-editor-area-select { flex: 1; min-width: 0; padding: 8px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+#adminEditorPanel .admin-editor-area-order .admin-editor-area-select[aria-pressed="true"] { border-color: #a6e7ff; background: rgba(89, 166, 214, .24); color: #fff; box-shadow: inset 3px 0 #a6e7ff; }
+#adminEditorPanel .admin-editor-area-order .admin-editor-area-select:focus-visible { outline: 2px solid #a6e7ff; outline-offset: 2px; }
 @media (max-width: 700px) {
   #adminEditorPanel:not(.is-collapsed) .admin-editor-heading,
   #adminEditorPanel:not(.is-collapsed) .admin-editor-stage,

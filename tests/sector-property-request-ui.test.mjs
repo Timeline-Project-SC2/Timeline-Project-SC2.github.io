@@ -1,4 +1,4 @@
-// Публичный путь игрока: кнопка в досье, «Мои заявки», честные статусы.
+// Заявки: «Мои заявки», честные статусы и отсутствие кнопки в досье.
 // Браузерная приёмка владельцем остаётся отдельной; здесь проверяются проводка и текста.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,11 +23,11 @@ test('строка изменения читаема и не содержит HT
   assert.equal(line, 'Система 1 · Описание: <старое> → Новое');
 });
 
-test('кнопка «Предложить правку» есть в досье системы и места', () => {
+test('кнопка «Предложить правку» убрана из досье, остальная система заявок сохранена', () => {
   const dossier = read('src/atlas/dossier-card.ts');
-  assert.match(dossier, /data-action="propose">Предложить правку<\/button>/);
-  assert.match(dossier, /kernel\.propertyRequest\?\.open\('places', state\.activePlanetId\)/);
-  assert.match(dossier, /kernel\.propertyRequest\?\.open\('systems', state\.activeSystemId\)/);
+  assert.doesNotMatch(dossier, /data-action="propose"/);
+  assert.doesNotMatch(dossier, /action === 'propose'/);
+  assert.match(read('src/atlas/sector-property-request-ui.ts'), /function openRequests\(/);
 });
 
 test('«Мои заявки» стоят в верхнем тулбаре редактора после «Модулей по категориям», а не в шапке сектора или заголовке дока', () => {
