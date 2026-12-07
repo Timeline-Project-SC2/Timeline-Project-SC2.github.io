@@ -298,6 +298,9 @@ export function createSectorAreasHierarchyUi(options: SectorAreasHierarchyUiOpti
       const area = areaById(selectedAreaId);
       if (area === null) return;
       const ref = session().contourEdit ?? null;
+      // Выделение объекта рисует общий оверлей редактора по видимой геометрии.
+      // Здесь нужна только управляющая сетка во время активной правки якорями.
+      if (ref === null || ref.areaId !== area.id) return;
       const unitRing = ref !== null && ref.areaId === area.id
         ? (contourUnitsOf(area)[ref.ringIndex]?.ring ?? primaryContourRing(area))
         : primaryContourRing(area);
@@ -493,9 +496,9 @@ export function createSectorAreasHierarchyUi(options: SectorAreasHierarchyUiOpti
   function areaOrderHtml(): string {
     const areas = doc().areas;
     return '<details open><summary>Порядок областей (' + areas.length + ')</summary>'
-      + '<p class="admin-editor-hint">Перетащите строку на нужное место или используйте стрелки. Перестановка сохраняется в документе и отменяется вместе с другими правками.</p>'
+      + '<p class="admin-editor-hint">Выберите область по имени или на карте. Перетащите строку или используйте стрелки для изменения порядка.</p>'
       + '<ol class="admin-editor-area-order">' + areas.map((area, index) =>
-        '<li draggable="true" data-order-area="' + escapeHtml(area.id) + '"><span>' + escapeHtml(area.name) + '</span>'
+        '<li draggable="true" data-order-area="' + escapeHtml(area.id) + '"><button type="button" class="admin-editor-area-select" data-action="hierarchy-select" data-area="' + escapeHtml(area.id) + '" aria-pressed="' + (session().selection === area.id ? 'true' : 'false') + '">' + escapeHtml(area.name) + '</button>'
         + '<button type="button" data-action="area-order" data-area="' + escapeHtml(area.id) + '" data-target="'
         + escapeHtml(areas[index - 1]?.id ?? '') + '" aria-label="Поднять область"' + (index === 0 ? ' disabled' : '') + '>↑</button>'
         + '<button type="button" data-action="area-order" data-area="' + escapeHtml(area.id) + '" data-target="'
@@ -642,6 +645,8 @@ export function createSectorAreasHierarchyUi(options: SectorAreasHierarchyUiOpti
       notice = 'Инструмент иерархии выключен.';
     } else {
       mode = 'contour';
+      selectedAreaId = session().selection;
+      lastSeenSelection = session().selection;
       if (canvas !== null) canvas.classList.add(TOOL_CURSOR_CLASS);
       options.onActivate?.();
       notice = 'Правка якорями включена: клик по карте выбирает область.';
@@ -711,6 +716,20 @@ export function createSectorAreasHierarchyUi(options: SectorAreasHierarchyUiOpti
     if (action === 'area-order') {
       apply(reorderAreaCmd(session(), control.getAttribute('data-area') ?? '', control.getAttribute('data-target') ?? ''));
       refresh();
+      return;
+    }
+    if (action === 'hierarchy-select') {
+      const area = areaById(control.getAttribute('data-area'));
+      if (area === null) return;
+      if (!on) setEnabled(true);
+      lineEdit = null;
+      mode = 'contour';
+      selectedAreaId = area.id;
+      lastSeenSelection = area.id;
+      apply(selectArea(session(), area.id));
+      setNotice(area.closed
+        ? `Выбрана область «${area.name}». Двойной клик по её линии открывает якоря.`
+        : `Выбрана открытая линия «${area.name}». Изменяйте её на экране «Линии».`);
       return;
     }
     if (action === 'hierarchy-tool') {
@@ -1009,7 +1028,11 @@ export function createSectorAreasHierarchyUi(options: SectorAreasHierarchyUiOpti
         }
       }
       // Выбор области одним кликом (правая кнопка и текстовые поля отсечены).
-      const hitArea = doc().areas.find((area) => pointHitsArea(area, world.x, world.y, clickToleranceWorld())) ?? null;
+      const current = areaById(selectedAreaId);
+      const hitArea = current !== null && pointHitsArea(current, world.x, world.y, clickToleranceWorld())
+        ? current
+        : [...doc().areas].reverse().find((area) => pointHitsArea(area, world.x, world.y, clickToleranceWorld())) ?? null;
+      if (hitArea !== null) event.stopPropagation();
       selectedAreaId = hitArea === null ? null : hitArea.id;
       lastSeenSelection = hitArea?.id ?? null;
       // Выбор виден и в списке «Свойства»: сессия — общий источник истины.
@@ -1206,7 +1229,11 @@ export function createSectorAreasHierarchyUi(options: SectorAreasHierarchyUiOpti
 
       // 2. Поиск подходящего замкнутого контура (учитывает сглаживание и штрихи-острова).
       let hitTarget: { area: NonNullable<ReturnType<typeof areaById>>; ringIndex: number; click: readonly [number, number] } | null = null;
-      for (const candidate of doc().areas) {
+      const chosen = areaById(selectedAreaId);
+      const candidates = [...doc().areas].reverse().filter((area) => area.id !== chosen?.id);
+      if (chosen !== null) candidates.unshift(chosen);
+      for (const candidate of candidates) {
+        if (!candidate.closed) continue;
         const units = contourUnitsOf(candidate);
         for (const unit of units) {
           const mapped = resolveVisibleContourClick(candidate, unit.ring, [world.x, world.y], tol, level);
@@ -1218,8 +1245,9 @@ export function createSectorAreasHierarchyUi(options: SectorAreasHierarchyUiOpti
         if (hitTarget !== null) break;
       }
       if (hitTarget === null) {
-        const fallbackArea = doc().areas.find((area) => pointHitsArea(area, world.x, world.y, tol))
-          ?? (selectedAreaId !== null ? areaById(selectedAreaId) : null);
+        const fallbackArea = (chosen !== null && pointHitsArea(chosen, world.x, world.y, tol) ? chosen : null)
+          ?? [...doc().areas].reverse().find((area) => pointHitsArea(area, world.x, world.y, tol))
+          ?? chosen;
         if (fallbackArea === null) {
           setNotice('Двойной клик мимо областей: правка не открыта.');
           return;

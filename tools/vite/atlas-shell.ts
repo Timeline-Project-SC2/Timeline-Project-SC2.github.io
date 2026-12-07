@@ -50,6 +50,7 @@ export function renderAtlasVariant(html: string, atlasTemplatePath: string): str
         '          </div>',
         '          <div class="admin-editor-heading-tools">',
         '            <button class="admin-editor-help icon-button" id="adminEditorHelp" type="button" data-action="help" title="Справка по редактору" aria-label="Справка по редактору"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4"></circle><path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .9-1 1.6v.4"></path><path d="M12 17.2h.01"></path></svg></button>',
+        '            <button class="admin-editor-dock-side icon-button" id="adminEditorDockSide" type="button" data-action="dock-side" aria-pressed="false" aria-controls="adminEditorBody" title="Док слева у Toolbox. Переместить вправо" aria-label="Переместить док вправо"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path></svg></button>',
         '            <button class="admin-editor-collapse icon-button" id="adminEditorCollapse" type="button" data-action="collapse" aria-expanded="true" aria-controls="adminEditorBody" title="Свернуть редактор" aria-label="Свернуть редактор"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button>',
         '          </div>',
         '        </div>',

@@ -9,6 +9,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   addAreaFromSectorCell,
@@ -647,4 +648,23 @@ test('толщина кисти записывается вместе со шт�
   const gridStroke = snapped.doc.areas[0].strokes[0];
   assert.deepEqual(gridStroke.points, [[40, 80], [220, 80]], 'точки привязаны к ребру');
   assert.equal(gridStroke.width, 24, 'привязка не обнуляет толщину');
+});
+
+test('объекты границ защищены от удаления и обеих заливок на уровне команд', () => {
+  const doc = JSON.parse(readFileSync(new URL('../data/sector-areas.json', import.meta.url), 'utf8'));
+  const boundaries = doc.areas.filter((area) => area.boundary !== undefined);
+  assert.equal(boundaries.length, 4);
+  const session = createEditorSession(doc);
+  const before = exportDoc(session);
+  for (const area of boundaries) {
+    assert.equal(canFillArea(area).ok, false, area.id);
+    assert.match(canFillArea(area).reason, /границ сектора/);
+    assert.throws(() => removeArea(session, area.id), /границ сектора/);
+    assert.throws(() => fillShapeAsState(session, { areaId: area.id, state: state() }), /границ сектора/);
+    assert.throws(() => addForceFill(session, {
+      id: 'force-boundary', areaId: area.id, rings: area.rings, color: '#ff0000',
+    }), /границ сектора/);
+  }
+  assert.equal(exportDoc(session), before);
+  assert.equal(session.past.length, 0);
 });

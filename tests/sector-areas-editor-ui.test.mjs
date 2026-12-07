@@ -557,6 +557,8 @@ test('две заливки в панели различимы и не подм�
   const api = createSectorAreasEditorUi({
     kernel: fakeKernelWithFactions(docWithArea()), panel, canvas: null, stage: null, storage: null,
   });
+  assert.doesNotMatch(blockHtml(panel, 'properties'), /data-action="force"/, 'без выбора команды области не показываются');
+  clickPanel(panel, 'select', { value: 'area-1' });
   const html = blockHtml(panel, 'properties');
   assert.match(html, /data-action="force"/, 'заливка-override');
   assert.match(html, /data-action="fill-state"/, 'заливка фигуры как состояние');
@@ -570,6 +572,7 @@ test('палитра фракций — из существующего исто
   const api = createSectorAreasEditorUi({
     kernel: fakeKernelWithFactions(docWithArea()), panel, canvas: null, stage: null, storage: null,
   });
+  clickPanel(panel, 'select', { value: 'area-1' });
   const html = blockHtml(panel, 'properties');
   // Первый и выбранный вариант — нейтральная: новая область начинает без фракции.
   assert.match(html, /<option value="" selected>Без фракции/);
@@ -615,6 +618,7 @@ test('открытую линию залить нельзя: кнопка нед
   const api = createSectorAreasEditorUi({
     kernel: fakeKernelWithFactions(open), panel, canvas: null, stage: null, storage: null,
   });
+  clickPanel(panel, 'select', { value: 'area-1' });
   const html = blockHtml(panel, 'properties');
   assert.match(html, /data-action="fill-state" disabled/, 'на открытой линии заливка недоступна');
   assert.match(html, /не заливается/, 'причина видна заранее');
@@ -1289,80 +1293,26 @@ test('отступ оболочки следует фактической выс
   assert.equal(values.has('--shell-top'), false);
 });
 
-test('локальные свойства точек используют снимок, показывают правку и отдельные undo/redo', () => {
+test('экран «Свойства точек» убран из дока: правка живёт в правой карточке объекта', () => {
   const panel = fakePanel();
-  const kernel = fakeKernelWithFactions(emptySectorAreasDoc());
-  kernel.state.activeSystemId = '1';
-  kernel.state.activePlanetId = null;
-  const field = (raw, effective) => ({ raw, effective });
-  kernel.data.propertySnapshots = () => [{ dataset: 'systems', recordId: '1', fields: {
-    name: field('Корхал', 'Корхал'), type: field('capital', 'capital'),
-    faction: field('Доминион', 'Доминион'), description: field('старое', 'текущее'), source_url: field('', ''),
-  } }];
-  const api = createSectorAreasEditorUi({ kernel, panel, canvas: null, stage: null, storage: null });
-  api.setScreen('point-properties');
-  assert.match(blockHtml(panel, 'modules'), /Корхал/);
-  assert.match(blockHtml(panel, 'modules'), /правки не отправлены и не опубликованы/);
-  const control = new FakeElement({ 'data-action': 'point-field', 'data-point-field': 'description', value: '<новое>' });
-  panel.handlers.get('change')({ target: control });
-  assert.match(panel.blocks.get('[data-point-summary]').innerHTML, /&lt;новое&gt;/);
-  assert.equal(api.session().past.length, 0, 'история областей не изменяется');
-  clickPanel(panel, 'point-undo');
-  assert.match(blockHtml(panel, 'modules'), /текущее/);
-  assert.match(blockHtml(panel, 'modules'), /Изменений: 0/);
-  clickPanel(panel, 'point-redo');
-  assert.match(blockHtml(panel, 'modules'), /&lt;новое&gt;/);
-  assert.match(blockHtml(panel, 'modules'), /Изменений: 1/);
+  const api = createSectorAreasEditorUi({ kernel: fakeKernel(emptySectorAreasDoc()), panel, canvas: null, stage: null, storage: null });
+  const html = blockHtml(panel, 'modules');
+  assert.doesNotMatch(html, /Свойства точек/);
+  assert.doesNotMatch(html, /point-properties/);
+  assert.doesNotMatch(html, /data-action="point-field"/);
+  assert.doesNotMatch(html, /data-action="point-undo"/);
+  // Свойства областей остаются в доке — это другой объект (области, не точки).
+  assert.match(html, /Свойства области/);
   api.destroy();
-});
-
-test('проверка локальных свойств блокирует недопустимую ссылку и разрешает локальную выгрузку после исправления', () => {
-  const panel = fakePanel();
-  const kernel = fakeKernelWithFactions(emptySectorAreasDoc());
-  const f = (value) => ({ raw: value, effective: value });
-  kernel.data.propertySnapshots = () => [{ dataset: 'systems', recordId: '1', fields: {
-    name: f('Корхал'), type: f('capital'), faction: f(''), description: f(''), source_url: f(''),
-  } }];
-  const api = createSectorAreasEditorUi({ kernel, panel, canvas: null, stage: null, storage: null });
-  api.setScreen('point-properties');
-  const change = (value) => panel.handlers.get('change')({ target: new FakeElement({ 'data-action': 'point-field', 'data-point-field': 'source_url', value }) });
-  change('javascript:alert(1)');
-  assert.equal(panel.blocks.get('[data-action="point-export"]').disabled, true);
-  assert.match(panel.blocks.get('[data-point-summary]').innerHTML, /Ошибка/);
-  change('https://example.org');
-  assert.equal(panel.blocks.get('[data-action="point-export"]').disabled, false);
-  assert.doesNotMatch(panel.blocks.get('[data-point-summary]').innerHTML, /Ошибка/);
-  api.destroy();
-});
-
-
-test('подтверждение предпросмотра локально и сбрасывается при новой правке', () => {
-  const panel = fakePanel();
-  const kernel = fakeKernelWithFactions(emptySectorAreasDoc());
-  const f = (value) => ({ raw: value, effective: value });
-  kernel.data.propertySnapshots = () => [{ dataset: 'systems', recordId: '1', fields: {
-    name: f('Корхал'), type: f('capital'), faction: f(''), description: f('старое'), source_url: f(''),
-  } }];
-  const api = createSectorAreasEditorUi({ kernel, panel, canvas: null, stage: null, storage: null });
-  api.setScreen('point-properties');
-  const change = (value) => panel.handlers.get('change')({ target: new FakeElement({ 'data-action': 'point-field', 'data-point-field': 'description', value }) });
-  change('<описание>');
-  clickPanel(panel, 'point-preview');
-  const preview = panel.blocks.get('[data-point-review]');
-  assert.match(preview.innerHTML, /Предпросмотр — не отправлено/);
-  assert.match(preview.innerHTML, /&lt;описание&gt;/);
-  clickPanel(panel, 'point-review-confirm');
-  assert.doesNotMatch(preview.innerHTML, /Просмотр подтверждён локально/);
-  const checkbox = new FakeElement({ 'data-action': 'point-review-ack' });
-  checkbox.checked = true;
-  panel.handlers.get('change')({ target: checkbox });
-  clickPanel(panel, 'point-review-confirm');
-  assert.match(preview.innerHTML, /Просмотр подтверждён локально/);
-  assert.match(preview.innerHTML, /применяет правку и не обновляет сайт/);
-  assert.match(preview.innerHTML, /data-action="point-submit"/);
-  change('Другое');
-  assert.equal(preview.innerHTML, '', 'старое подтверждение не переносится на другую правку');
-  api.destroy();
+  // Тип экрана больше не знает point-properties.
+  const src = read('src/atlas/sector-areas-editor-ui.ts');
+  assert.doesNotMatch(src, /point-properties/);
+  assert.doesNotMatch(src, /pointSession/);
+  // Правка точек переехала в карточку справа.
+  const dossier = read('src/atlas/dossier-card.ts');
+  assert.match(dossier, /data-admin-field/);
+  assert.match(dossier, /ПРАВКА АДМИНИСТРАТОРА/);
+  assert.match(dossier, /adminSessionFor/);
 });
 
 test('«Мои заявки» стоят в runtime-тулбаре сразу после «Модулей по категориям», не в заголовке дока', () => {
@@ -1379,14 +1329,32 @@ test('«Мои заявки» стоят в runtime-тулбаре сразу п
   api.destroy();
 });
 
-test('панели из меню открываются слева рядом с Toolbox, граф справа не мельче минимальной высоты, нехватку закрывает прокрутка дока', () => {
+test('док не прыгает по экранам: сторона одна на все экраны, выбирается кнопкой и сохраняется, граф не мельче минимальной высоты', () => {
   const css = read('site/sector/admin-edit/admin-edit.css');
-  assert.match(css, /#adminEditorPanel:not\(\[data-active-screen="dependencies"\]\) \.admin-editor-heading\s*\{[^}]*left: calc\(var\(--toolbox-width\) \+ var\(--shell-gap\)\)/);
-  assert.match(css, /#adminEditorPanel:not\(\[data-active-screen="dependencies"\]\) \.admin-editor-stage/);
+  // Сторона дока — по data-dock-side, а не по активному экрану: граф больше не
+  // переезжает вправо при открытии, панель не прыгает.
+  assert.match(css, /#adminEditorPanel\[data-dock-side="left"\] \.admin-editor-heading,[\s\S]*?left: calc\(var\(--toolbox-width\) \+ var\(--shell-gap\)\)/);
+  assert.match(css, /#adminEditorPanel\[data-dock-side="right"\] \.admin-editor-heading,[\s\S]*?right: 0/);
+  assert.match(css, /#adminEditorPanel\[data-dock-side="left"\] \.admin-editor-stage/);
+  assert.match(css, /#adminEditorPanel\[data-dock-side="right"\] \.admin-editor-stage/);
+  assert.doesNotMatch(css, /#adminEditorPanel:not\(\[data-active-screen="dependencies"\]\) \.admin-editor-heading/);
+  // Граф по-прежнему не мельче минимальной высоты, нехватку закрывает прокрутка дока.
   assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-stage\s*\{[^}]*--graph-min-height: \d+px[^}]*overflow-y: auto/);
   assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-graph-pane\s*\{[^}]*minmax\(var\(--graph-min-height\), 1fr\)/);
   assert.match(css, /#adminEditorPanel\[data-active-screen="dependencies"\] \.admin-editor-graph-svg\s*\{[^}]*height: 100%[^}]*min-height: var\(--graph-min-height\)/);
   assert.match(css, /--toolbox-width: 67px/);
+  // Полоса инструментов ограничена текущими кнопками: высота по содержимому,
+  // новые кнопки-формы-функции продолжают её вниз без правки раскладки,
+  // а потолок — остаток экрана с прокруткой.
+  assert.match(css, /#adminEditorPanel \.admin-editor-toolbox \{[^}]*bottom: auto/);
+  assert.match(css, /#adminEditorPanel \.admin-editor-toolbox \{[^}]*max-height: calc\(100% - var\(--shell-top\) - 8px\)/);
+  // Кнопка стороны в заголовке и сохранение выбора.
+  const shell = read('tools/vite/atlas-shell.ts');
+  assert.match(shell, /data-action="dock-side"/);
+  const ui = read('src/atlas/sector-areas-editor-ui.ts');
+  assert.match(ui, /DOCK_SIDE_KEY/);
+  assert.match(ui, /setDockSide/);
+  assert.match(ui, /data-dock-side/);
 });
 
 test('шапка админки уплотняется ровно настолько, чтобы навигация шла одной строкой', () => {
@@ -1637,4 +1605,24 @@ test('нарисованная фигура не сглаживается: пр�
   const ys = geometry.rings[0].points.map((point) => point[1]);
   assert.deepEqual([Math.min(...xs), Math.max(...xs)], [900, 1250], 'границы по X совпадают с нарисованными');
   assert.deepEqual([Math.min(...ys), Math.max(...ys)], [200, 500], 'границы по Y совпадают с нарисованными');
+});
+
+test('объект границ нельзя удалить или залить из панели', () => {
+  const doc = parseSectorAreas(JSON.parse(read('data/sector-areas.json')));
+  for (const area of doc.areas.filter((item) => item.boundary !== undefined)) {
+    const panel = fakePanel();
+    const api = createSectorAreasEditorUi({
+      kernel: fakeKernelWithFactions(doc), panel, canvas: null, stage: null, storage: null,
+    });
+    clickPanel(panel, 'select', { value: area.id });
+    const html = blockHtml(panel, 'properties');
+    assert.match(html, /data-action="remove" disabled/);
+    assert.match(html, /data-action="force" disabled/);
+    assert.match(html, /data-action="fill-state" disabled/);
+    const before = exportDoc(api.session());
+    for (const action of ['remove', 'force', 'fill-state']) clickPanel(panel, action);
+    assert.equal(exportDoc(api.session()), before, area.id);
+    assert.equal(api.session().past.length, 0);
+    api.destroy();
+  }
 });
